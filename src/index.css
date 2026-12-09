@@ -1,0 +1,11 @@
+@import "tailwindcss";
+@import "@heroui/react/styles";
+
+@layer base {
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+}

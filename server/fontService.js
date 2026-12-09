@@ -1,0 +1,508 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import opentype from 'opentype.js';
+import { FONTS_DIR, execute, getDb, queryAll } from './db.js';
+
+export const UNICODE_BLOCKS = [
+  { name: 'Basic Latin', start: 0x0000, end: 0x007f },
+  { name: 'Latin-1 Supplement', start: 0x0080, end: 0x00ff },
+  { name: 'Latin Extended-A', start: 0x0100, end: 0x017f },
+  { name: 'Latin Extended-B', start: 0x0180, end: 0x024f },
+  { name: 'Greek and Coptic', start: 0x0370, end: 0x03ff },
+  { name: 'Cyrillic', start: 0x0400, end: 0x04ff },
+  { name: 'General Punctuation', start: 0x2000, end: 0x206f },
+  { name: 'Currency Symbols', start: 0x20a0, end: 0x20cf },
+  { name: 'Arrows', start: 0x2190, end: 0x21ff },
+  { name: 'Mathematical Operators', start: 0x2200, end: 0x22ff },
+  { name: 'Box Drawing', start: 0x2500, end: 0x257f },
+  { name: 'Geometric Shapes', start: 0x25a0, end: 0x25ff },
+  { name: 'CJK Symbols & Punctuation', start: 0x3000, end: 0x303f },
+  { name: 'Hiragana', start: 0x3040, end: 0x309f },
+  { name: 'Katakana', start: 0x30a0, end: 0x30ff },
+  { name: 'CJK Unified Ideographs', start: 0x4e00, end: 0x9fff },
+  { name: 'Hangul Syllables', start: 0xac00, end: 0xd7af },
+  { name: 'Private Use Area', start: 0xe000, end: 0xf8ff },
+  { name: 'Halfwidth & Fullwidth Forms', start: 0xff00, end: 0xffef },
+];
+
+export function formatCodepoint(cp) {
+  if (cp === null || cp === undefined) return null;
+  return 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
+}
+
+export function parseCodepointInput(input) {
+  if (input === null || input === undefined) return null;
+  const trimmed = String(input).trim();
+  if (!trimmed) return null;
+  if (/^u\+[0-9a-f]+$/i.test(trimmed)) {
+    return parseInt(trimmed.slice(2), 16);
+  }
+  if (/^0x[0-9a-f]+$/i.test(trimmed)) {
+    return parseInt(trimmed.slice(2), 16);
+  }
+  if (/^[0-9]+$/.test(trimmed)) {
+    return parseInt(trimmed, 10);
+  }
+  if (/^[0-9a-f]{4,6}$/i.test(trimmed)) {
+    return parseInt(trimmed, 16);
+  }
+  const cp = trimmed.codePointAt(0);
+  return cp ?? null;
+}
+
+function getFontName(font, key, fallback) {
+  const names = font.names?.[key];
+  if (!names) return fallback;
+  return names.en || Object.values(names)[0] || fallback;
+}
+
+export async function parseAndStoreFont(buffer, filename) {
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const font = opentype.parse(arrayBuffer);
+
+  const id = crypto.randomUUID();
+  const ext = path.extname(filename) || '.ttf';
+  const filePath = path.join(FONTS_DIR, `${id}${ext}`);
+  await fs.writeFile(filePath, buffer);
+
+  const familyName = getFontName(font, 'fontFamily', path.basename(filename, ext));
+  const subfamilyName = getFontName(font, 'fontSubfamily', 'Regular');
+  const unitsPerEm = font.unitsPerEm || 1000;
+  const ascender = font.ascender || Math.round(unitsPerEm * 0.8);
+  const descender = font.descender || Math.round(-unitsPerEm * 0.2);
+  const glyphCount = font.glyphs.length;
+
+  await execute(
+    `INSERT INTO fonts (id, filename, family_name, subfamily_name, units_per_em, ascender, descender, glyph_count, file_path)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [id, filename, familyName, subfamilyName, unitsPerEm, ascender, descender, glyphCount, filePath]
+  );
+
+  const db = getDb();
+  const appender = await db.createAppender('glyphs');
+  try {
+    for (let i = 0; i < glyphCount; i++) {
+      const glyph = font.glyphs.get(i);
+      const unicode = typeof glyph.unicode === 'number' && !Number.isNaN(glyph.unicode) ? glyph.unicode : null;
+      const unicodeHex = formatCodepoint(unicode);
+      let charText = null;
+      if (unicode !== null) {
+        try {
+          charText = String.fromCodePoint(unicode);
+        } catch {
+          charText = null;
+        }
+      }
+      const glyphName = glyph.name || `glyph_${i}`;
+      const advanceWidth = Number.isFinite(glyph.advanceWidth) ? glyph.advanceWidth : 0;
+      const lsb = Number.isFinite(glyph.leftSideBearing) ? glyph.leftSideBearing : 0;
+      const svgPath = glyph.getPath(0, 0, unitsPerEm).toPathData(2);
+
+      appender.appendVarchar(id);
+      appender.appendInteger(i);
+      if (unicode !== null) appender.appendInteger(unicode);
+      else appender.appendNull();
+      if (unicodeHex !== null) appender.appendVarchar(unicodeHex);
+      else appender.appendNull();
+      if (charText !== null) appender.appendVarchar(charText);
+      else appender.appendNull();
+      appender.appendVarchar(glyphName);
+      appender.appendDouble(advanceWidth);
+      appender.appendDouble(lsb);
+      appender.appendVarchar(svgPath);
+      appender.appendBoolean(false);
+      appender.appendBoolean(false);
+      appender.endRow();
+    }
+    appender.flushSync();
+  } finally {
+    appender.closeSync();
+  }
+
+  return getFontById(id);
+}
+
+export async function listFonts() {
+  return queryAll(
+    `SELECT f.id, f.filename, f.family_name, f.subfamily_name, f.units_per_em, f.ascender, f.descender,
+            f.glyph_count, f.created_at,
+            COUNT(g.glyph_index) FILTER (WHERE NOT g.is_deleted) AS active_glyph_count,
+            COUNT(g.glyph_index) FILTER (WHERE g.is_modified AND NOT g.is_deleted) AS modified_count,
+            COUNT(g.glyph_index) FILTER (WHERE g.is_deleted) AS deleted_count
+     FROM fonts f
+     LEFT JOIN glyphs g ON f.id = g.font_id
+     GROUP BY f.id, f.filename, f.family_name, f.subfamily_name, f.units_per_em, f.ascender, f.descender, f.glyph_count, f.created_at
+     ORDER BY f.created_at DESC`
+  );
+}
+
+export async function getFontById(id) {
+  const rows = await queryAll(
+    `SELECT f.id, f.filename, f.family_name, f.subfamily_name, f.units_per_em, f.ascender, f.descender,
+            f.glyph_count, f.file_path, f.created_at,
+            COUNT(g.glyph_index) FILTER (WHERE NOT g.is_deleted) AS active_glyph_count,
+            COUNT(g.glyph_index) FILTER (WHERE g.is_modified AND NOT g.is_deleted) AS modified_count,
+            COUNT(g.glyph_index) FILTER (WHERE g.is_deleted) AS deleted_count
+     FROM fonts f
+     LEFT JOIN glyphs g ON f.id = g.font_id
+     WHERE f.id = $1
+     GROUP BY f.id, f.filename, f.family_name, f.subfamily_name, f.units_per_em, f.ascender, f.descender, f.glyph_count, f.file_path, f.created_at`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+export async function queryGlyphs(fontId, { search = '', start = null, end = null, includeDeleted = false, limit = 120, offset = 0 }) {
+  const conditions = ['font_id = $1'];
+  const params = [fontId];
+  let idx = 2;
+
+  if (!includeDeleted) {
+    conditions.push('NOT is_deleted');
+  }
+
+  if (start !== null) {
+    conditions.push(`unicode >= $${idx++}`);
+    params.push(start);
+  }
+  if (end !== null) {
+    conditions.push(`unicode <= $${idx++}`);
+    params.push(end);
+  }
+
+  if (search) {
+    const trimmed = search.trim();
+    const parsedCp = /^u\+[0-9a-f]+$/i.test(trimmed) || /^0x[0-9a-f]+$/i.test(trimmed)
+      ? parseCodepointInput(trimmed)
+      : null;
+
+    if (parsedCp !== null) {
+      conditions.push(`(unicode = $${idx} OR LOWER(name) LIKE $${idx + 1})`);
+      params.push(parsedCp, `%${trimmed.toLowerCase()}%`);
+      idx += 2;
+    } else {
+      conditions.push(`(char_text = $${idx} OR LOWER(name) LIKE $${idx + 1} OR LOWER(unicode_hex) LIKE $${idx + 1})`);
+      params.push(trimmed, `%${trimmed.toLowerCase()}%`);
+      idx += 2;
+    }
+  }
+
+  const whereClause = conditions.join(' AND ');
+  const countRows = await queryAll(`SELECT COUNT(*)::INTEGER AS total FROM glyphs WHERE ${whereClause}`, params);
+  const total = countRows[0]?.total ?? 0;
+
+  const items = await queryAll(
+    `SELECT font_id, glyph_index, unicode, unicode_hex, char_text, name, advance_width, left_side_bearing, svg_path, is_modified, is_deleted
+     FROM glyphs
+     WHERE ${whereClause}
+     ORDER BY CASE WHEN unicode IS NULL THEN 1 ELSE 0 END, unicode ASC, glyph_index ASC
+     LIMIT $${idx} OFFSET $${idx + 1}`,
+    [...params, limit, offset]
+  );
+
+  return { total, items };
+}
+
+export async function getFontRanges(fontId) {
+  const summaryRows = await queryAll(
+    `SELECT
+       COUNT(*)::INTEGER AS total_glyphs,
+       COUNT(*) FILTER (WHERE NOT is_deleted)::INTEGER AS active_glyphs,
+       COUNT(*) FILTER (WHERE NOT is_deleted AND unicode IS NOT NULL)::INTEGER AS mapped_glyphs,
+       COUNT(*) FILTER (WHERE is_modified AND NOT is_deleted)::INTEGER AS modified_glyphs,
+       COUNT(*) FILTER (WHERE is_deleted)::INTEGER AS deleted_glyphs,
+       MIN(unicode) FILTER (WHERE NOT is_deleted AND unicode IS NOT NULL)::INTEGER AS min_unicode,
+       MAX(unicode) FILTER (WHERE NOT is_deleted AND unicode IS NOT NULL)::INTEGER AS max_unicode
+     FROM glyphs
+     WHERE font_id = $1`,
+    [fontId]
+  );
+
+  const summary = summaryRows[0] || {};
+  const blocks = [];
+
+  for (const block of UNICODE_BLOCKS) {
+    const rows = await queryAll(
+      `SELECT COUNT(*)::INTEGER AS count
+       FROM glyphs
+       WHERE font_id = $1 AND NOT is_deleted AND unicode >= $2 AND unicode <= $3`,
+      [fontId, block.start, block.end]
+    );
+    const count = rows[0]?.count ?? 0;
+    if (count > 0) {
+      const totalInBlock = block.end - block.start + 1;
+      blocks.push({
+        name: block.name,
+        start: block.start,
+        end: block.end,
+        startHex: formatCodepoint(block.start),
+        endHex: formatCodepoint(block.end),
+        glyphCount: count,
+        totalInBlock,
+        coveragePercent: Math.round((count / totalInBlock) * 1000) / 10,
+      });
+    }
+  }
+
+  return {
+    summary: {
+      ...summary,
+      min_unicode_hex: formatCodepoint(summary.min_unicode),
+      max_unicode_hex: formatCodepoint(summary.max_unicode),
+    },
+    blocks,
+  };
+}
+
+export async function updateGlyph(fontId, glyphIndex, { svg_path, advance_width, left_side_bearing, name }) {
+  const existing = await queryAll(
+    `SELECT * FROM glyphs WHERE font_id = $1 AND glyph_index = $2`,
+    [fontId, glyphIndex]
+  );
+  if (!existing.length) return null;
+
+  const current = existing[0];
+  const nextPath = svg_path !== undefined ? svg_path : current.svg_path;
+  const nextAdvance = advance_width !== undefined ? Number(advance_width) : current.advance_width;
+  const nextLsb = left_side_bearing !== undefined ? Number(left_side_bearing) : current.left_side_bearing;
+  const nextName = name !== undefined ? name : current.name;
+
+  await execute(
+    `UPDATE glyphs
+     SET svg_path = $1, advance_width = $2, left_side_bearing = $3, name = $4, is_modified = TRUE, is_deleted = FALSE
+     WHERE font_id = $5 AND glyph_index = $6`,
+    [nextPath, nextAdvance, nextLsb, nextName, fontId, glyphIndex]
+  );
+
+  const updated = await queryAll(
+    `SELECT * FROM glyphs WHERE font_id = $1 AND glyph_index = $2`,
+    [fontId, glyphIndex]
+  );
+  return updated[0] || null;
+}
+
+export async function deleteGlyph(fontId, glyphIndex) {
+  const existing = await queryAll(
+    `SELECT * FROM glyphs WHERE font_id = $1 AND glyph_index = $2`,
+    [fontId, glyphIndex]
+  );
+  if (!existing.length) return null;
+
+  await execute(
+    `UPDATE glyphs SET is_deleted = TRUE WHERE font_id = $1 AND glyph_index = $2`,
+    [fontId, glyphIndex]
+  );
+  return { deleted: true, font_id: fontId, glyph_index: glyphIndex };
+}
+
+export async function getGlyphOverrides(fontId) {
+  return queryAll(
+    `SELECT glyph_index, unicode, unicode_hex, char_text, name, advance_width, left_side_bearing, svg_path, is_modified, is_deleted
+     FROM glyphs
+     WHERE font_id = $1 AND (is_modified = TRUE OR is_deleted = TRUE)`,
+    [fontId]
+  );
+}
+
+const TOKEN_RE = /([MLCSQZmlcsqz])|([-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?)/g;
+
+function svgPathToOpentypePath(d) {
+  if (!d || !d.trim()) return null;
+  const path = new opentype.Path();
+  const tokens = [];
+  let match;
+  TOKEN_RE.lastIndex = 0;
+  while ((match = TOKEN_RE.exec(d)) !== null) {
+    tokens.push(match[0]);
+  }
+
+  let i = 0;
+  let currentCmd = '';
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+
+  const nextNum = () => parseFloat(tokens[i++] || '0');
+  const isCmd = (t) => /^[a-zA-Z]$/.test(t);
+  const flipY = (y) => -y; // SVG y-down -> opentype y-up
+
+  while (i < tokens.length) {
+    if (isCmd(tokens[i])) {
+      currentCmd = tokens[i++];
+    }
+
+    if (currentCmd === 'Z' || currentCmd === 'z') {
+      path.close();
+      cx = sx;
+      cy = sy;
+      currentCmd = '';
+      continue;
+    }
+
+    if (i >= tokens.length || isCmd(tokens[i])) continue;
+
+    switch (currentCmd) {
+      case 'M': {
+        const x = nextNum();
+        const y = flipY(nextNum());
+        cx = x;
+        cy = y;
+        sx = x;
+        sy = y;
+        path.moveTo(x, y);
+        currentCmd = 'L';
+        break;
+      }
+      case 'm': {
+        const x = cx + nextNum();
+        const y = cy + flipY(nextNum());
+        cx = x;
+        cy = y;
+        sx = x;
+        sy = y;
+        path.moveTo(x, y);
+        currentCmd = 'l';
+        break;
+      }
+      case 'L': {
+        const x = nextNum();
+        const y = flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.lineTo(x, y);
+        break;
+      }
+      case 'l': {
+        const x = cx + nextNum();
+        const y = cy + flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.lineTo(x, y);
+        break;
+      }
+      case 'H': {
+        const x = nextNum();
+        cx = x;
+        path.lineTo(x, cy);
+        break;
+      }
+      case 'h': {
+        const x = cx + nextNum();
+        cx = x;
+        path.lineTo(x, cy);
+        break;
+      }
+      case 'V': {
+        const y = flipY(nextNum());
+        cy = y;
+        path.lineTo(cx, y);
+        break;
+      }
+      case 'v': {
+        const y = cy + flipY(nextNum());
+        cy = y;
+        path.lineTo(cx, y);
+        break;
+      }
+      case 'Q': {
+        const x1 = nextNum();
+        const y1 = flipY(nextNum());
+        const x = nextNum();
+        const y = flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.quadTo(x1, y1, x, y);
+        break;
+      }
+      case 'q': {
+        const x1 = cx + nextNum();
+        const y1 = cy + flipY(nextNum());
+        const x = cx + nextNum();
+        const y = cy + flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.quadTo(x1, y1, x, y);
+        break;
+      }
+      case 'C': {
+        const x1 = nextNum();
+        const y1 = flipY(nextNum());
+        const x2 = nextNum();
+        const y2 = flipY(nextNum());
+        const x = nextNum();
+        const y = flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.curveTo(x1, y1, x2, y2, x, y);
+        break;
+      }
+      case 'c': {
+        const x1 = cx + nextNum();
+        const y1 = cy + flipY(nextNum());
+        const x2 = cx + nextNum();
+        const y2 = cy + flipY(nextNum());
+        const x = cx + nextNum();
+        const y = cy + flipY(nextNum());
+        cx = x;
+        cy = y;
+        path.curveTo(x1, y1, x2, y2, x, y);
+        break;
+      }
+      default: {
+        i++;
+        break;
+      }
+    }
+  }
+  return path;
+}
+
+export async function exportFont(fontId, format = 'ttf') {
+  const fontRow = await getFontById(fontId);
+  if (!fontRow) return null;
+
+  const buffer = await fs.readFile(fontRow.file_path);
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const font = opentype.parse(arrayBuffer);
+
+  const rows = await queryAll(
+    `SELECT glyph_index, name, advance_width, left_side_bearing, svg_path, is_modified, is_deleted
+     FROM glyphs
+     WHERE font_id = $1 AND (is_modified = TRUE OR is_deleted = TRUE)`,
+    [fontId]
+  );
+
+  const overrides = new Map();
+  for (const row of rows) {
+    overrides.set(row.glyph_index, row);
+  }
+
+  const ext = format === 'otf' ? '.otf' : '.ttf';
+  const baseName = (fontRow.family_name || fontRow.filename).replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
+  const outName = `${baseName}${ext}`;
+
+  for (const glyph of font.glyphs) {
+    const ov = overrides.get(glyph.index);
+    if (!ov) continue;
+
+    if (ov.is_deleted) {
+      glyph.path = new opentype.Path();
+      glyph.advanceWidth = 0;
+      glyph.leftSideBearing = 0;
+      continue;
+    }
+
+    if (ov.is_modified) {
+      if (ov.name) glyph.name = ov.name;
+      if (Number.isFinite(ov.advance_width)) glyph.advanceWidth = Number(ov.advance_width);
+      if (Number.isFinite(ov.left_side_bearing)) glyph.leftSideBearing = Number(ov.left_side_bearing);
+      const newPath = ov.svg_path ? svgPathToOpentypePath(ov.svg_path) : null;
+      if (newPath) glyph.path = newPath;
+    }
+  }
+
+  const ab = font.toArrayBuffer();
+  return { buffer: Buffer.from(ab), filename: outName };
+}

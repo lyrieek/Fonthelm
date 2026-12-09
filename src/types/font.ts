@@ -1,0 +1,65 @@
+export interface FontInfo {
+  id: string;
+  filename: string;
+  family_name: string;
+  subfamily_name: string;
+  units_per_em: number;
+  ascender: number;
+  descender: number;
+  glyph_count: number;
+  active_glyph_count: number;
+  modified_count: number;
+  deleted_count: number;
+  created_at: string;
+}
+
+export interface GlyphItem {
+  font_id: string;
+  glyph_index: number;
+  unicode: number | null;
+  unicode_hex: string | null;
+  char_text: string | null;
+  name: string;
+  advance_width: number;
+  left_side_bearing: number;
+  svg_path: string;
+  is_modified: boolean;
+  is_deleted: boolean;
+}
+
+export interface UnicodeBlockStat {
+  name: string;
+  start: number;
+  end: number;
+  startHex: string;
+  endHex: string;
+  glyphCount: number;
+  totalInBlock: number;
+  coveragePercent: number;
+}
+
+export interface FontRangesResponse {
+  summary: {
+    total_glyphs: number;
+    active_glyphs: number;
+    mapped_glyphs: number;
+    modified_glyphs: number;
+    deleted_glyphs: number;
+    min_unicode: number | null;
+    max_unicode: number | null;
+    min_unicode_hex: string | null;
+    max_unicode_hex: string | null;
+  };
+  blocks: UnicodeBlockStat[];
+}
+
+export interface ShapedGlyphInfo {
+  glyphId: number;
+  cluster: number;
+  xAdvance: number;
+  yAdvance: number;
+  xOffset: number;
+  yOffset: number;
+  overridden: boolean;
+  deleted: boolean;
+}
