@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@9.15.0",
   "scripts": {
-    "dev": "node server/index.js",
-    "build": "vite build",
-    "start": "NODE_ENV=production node server/index.js",
-    "typecheck": "tsc --noEmit"
+    "dev": "tsx watch server/index.ts",
+    "build": "vite build && node build.server.mjs",
+    "start": "NODE_ENV=production node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.server.json"
   },
   "dependencies": {
     "@duckdb/node-api": "2.0.1-r.1",
@@ -28,7 +29,9 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   }

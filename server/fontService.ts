@@ -26,12 +26,12 @@ export const UNICODE_BLOCKS = [
   { name: 'Halfwidth & Fullwidth Forms', start: 0xff00, end: 0xffef },
 ];
 
-export function formatCodepoint(cp) {
+export function formatCodepoint(cp: number | null) {
   if (cp === null || cp === undefined) return null;
   return 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
 }
 
-export function parseCodepointInput(input) {
+export function parseCodepointInput(input: string | null) {
   if (input === null || input === undefined) return null;
   const trimmed = String(input).trim();
   if (!trimmed) return null;
@@ -51,14 +51,14 @@ export function parseCodepointInput(input) {
   return cp ?? null;
 }
 
-function getFontName(font, key, fallback) {
+function getFontName(font: any, key: string, fallback: string) {
   const names = font.names?.[key];
   if (!names) return fallback;
   return names.en || Object.values(names)[0] || fallback;
 }
 
-export async function parseAndStoreFont(buffer, filename) {
-  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+export async function parseAndStoreFont(buffer: Buffer, filename: string) {
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
   const font = opentype.parse(arrayBuffer);
 
   const id = crypto.randomUUID();
@@ -137,7 +137,7 @@ export async function listFonts() {
   );
 }
 
-export async function getFontById(id) {
+export async function getFontById(id: string) {
   const rows = await queryAll(
     `SELECT f.id, f.filename, f.family_name, f.subfamily_name, f.units_per_em, f.ascender, f.descender,
             f.glyph_count, f.file_path, f.created_at,
@@ -153,9 +153,9 @@ export async function getFontById(id) {
   return rows[0] || null;
 }
 
-export async function queryGlyphs(fontId, { search = '', start = null, end = null, includeDeleted = false, limit = 120, offset = 0 }) {
+export async function queryGlyphs(fontId: string, { search = '', start = null, end = null, includeDeleted = false, limit = 120, offset = 0 }: { search?: string; start?: number | null; end?: number | null; includeDeleted?: boolean; limit?: number; offset?: number }) {
   const conditions = ['font_id = $1'];
-  const params = [fontId];
+  const params: any[] = [fontId];
   let idx = 2;
 
   if (!includeDeleted) {
@@ -204,7 +204,7 @@ export async function queryGlyphs(fontId, { search = '', start = null, end = nul
   return { total, items };
 }
 
-export async function getFontRanges(fontId) {
+export async function getFontRanges(fontId: string) {
   const summaryRows = await queryAll(
     `SELECT
        COUNT(*)::INTEGER AS total_glyphs,
@@ -214,8 +214,8 @@ export async function getFontRanges(fontId) {
        COUNT(*) FILTER (WHERE is_deleted)::INTEGER AS deleted_glyphs,
        MIN(unicode) FILTER (WHERE NOT is_deleted AND unicode IS NOT NULL)::INTEGER AS min_unicode,
        MAX(unicode) FILTER (WHERE NOT is_deleted AND unicode IS NOT NULL)::INTEGER AS max_unicode
-     FROM glyphs
-     WHERE font_id = $1`,
+      FROM glyphs
+      WHERE font_id = $1`,
     [fontId]
   );
 
@@ -255,7 +255,7 @@ export async function getFontRanges(fontId) {
   };
 }
 
-export async function updateGlyph(fontId, glyphIndex, { svg_path, advance_width, left_side_bearing, name }) {
+export async function updateGlyph(fontId: string, glyphIndex: number, { svg_path, advance_width, left_side_bearing, name }: { svg_path?: string; advance_width?: number; left_side_bearing?: number; name?: string }) {
   const existing = await queryAll(
     `SELECT * FROM glyphs WHERE font_id = $1 AND glyph_index = $2`,
     [fontId, glyphIndex]
@@ -282,7 +282,7 @@ export async function updateGlyph(fontId, glyphIndex, { svg_path, advance_width,
   return updated[0] || null;
 }
 
-export async function deleteGlyph(fontId, glyphIndex) {
+export async function deleteGlyph(fontId: string, glyphIndex: number) {
   const existing = await queryAll(
     `SELECT * FROM glyphs WHERE font_id = $1 AND glyph_index = $2`,
     [fontId, glyphIndex]
@@ -296,7 +296,7 @@ export async function deleteGlyph(fontId, glyphIndex) {
   return { deleted: true, font_id: fontId, glyph_index: glyphIndex };
 }
 
-export async function getGlyphOverrides(fontId) {
+export async function getGlyphOverrides(fontId: string) {
   return queryAll(
     `SELECT glyph_index, unicode, unicode_hex, char_text, name, advance_width, left_side_bearing, svg_path, is_modified, is_deleted
      FROM glyphs
@@ -307,11 +307,11 @@ export async function getGlyphOverrides(fontId) {
 
 const TOKEN_RE = /([MLCSQZmlcsqz])|([-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?)/g;
 
-function svgPathToOpentypePath(d) {
+function svgPathToOpentypePath(d: string) {
   if (!d || !d.trim()) return null;
   const path = new opentype.Path();
-  const tokens = [];
-  let match;
+  const tokens: string[] = [];
+  let match: RegExpExecArray | null;
   TOKEN_RE.lastIndex = 0;
   while ((match = TOKEN_RE.exec(d)) !== null) {
     tokens.push(match[0]);
@@ -325,8 +325,8 @@ function svgPathToOpentypePath(d) {
   let sy = 0;
 
   const nextNum = () => parseFloat(tokens[i++] || '0');
-  const isCmd = (t) => /^[a-zA-Z]$/.test(t);
-  const flipY = (y) => -y; // SVG y-down -> opentype y-up
+  const isCmd = (t: string) => /^[a-zA-Z]$/.test(t);
+  const flipY = (y: number) => -y;
 
   while (i < tokens.length) {
     if (isCmd(tokens[i])) {
@@ -459,12 +459,12 @@ function svgPathToOpentypePath(d) {
   return path;
 }
 
-export async function exportFont(fontId, format = 'ttf') {
+export async function exportFont(fontId: string, format = 'ttf') {
   const fontRow = await getFontById(fontId);
   if (!fontRow) return null;
 
   const buffer = await fs.readFile(fontRow.file_path);
-  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
   const font = opentype.parse(arrayBuffer);
 
   const rows = await queryAll(
@@ -474,7 +474,7 @@ export async function exportFont(fontId, format = 'ttf') {
     [fontId]
   );
 
-  const overrides = new Map();
+  const overrides = new Map<number, any>();
   for (const row of rows) {
     overrides.set(row.glyph_index, row);
   }
@@ -483,7 +483,8 @@ export async function exportFont(fontId, format = 'ttf') {
   const baseName = (fontRow.family_name || fontRow.filename).replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
   const outName = `${baseName}${ext}`;
 
-  for (const glyph of font.glyphs) {
+  for (let i = 0; i < font.glyphs.length; i++) {
+    const glyph = font.glyphs.get(i);
     const ov = overrides.get(glyph.index);
     if (!ov) continue;
 

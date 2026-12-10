@@ -6,8 +6,8 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const FONTS_DIR = path.join(DATA_DIR, 'fonts');
 const DB_PATH = path.join(DATA_DIR, 'fonthelm.duckdb');
 
-let instance = null;
-let connection = null;
+let instance: any = null;
+let connection: any = null;
 
 export async function initDatabase() {
   await fs.mkdir(FONTS_DIR, { recursive: true });
@@ -56,13 +56,13 @@ export function getDb() {
   return connection;
 }
 
-export async function queryAll(sql, params = []) {
+export async function queryAll(sql: string, params: any[] = []) {
   const db = getDb();
   const reader = await db.runAndReadAll(sql, params);
   return reader.getRowObjectsJson();
 }
 
-export async function execute(sql, params = []) {
+export async function execute(sql: string, params: any[] = []) {
   const db = getDb();
   return db.run(sql, params);
 }
