@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip, Input, Label, Modal, TextArea } from '@heroui/react';
+import { Button, Chip, Input, Label, Modal, Slider, TextArea } from '@heroui/react';
 import {
   AlignCenterHorizontal,
   ArrowDown,
@@ -71,6 +71,8 @@ export function GlyphEditorModal({
 
   const [showPoints, setShowPoints] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  // 网格密度：每 Em（upem）的格数，默认 16 格/Em（旧版固定 4 格/Em）
+  const [gridDensity, setGridDensity] = useState(16);
   const [outlineOnly, setOutlineOnly] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<10 | 50>(10);
   const [canvasZoom, setCanvasZoom] = useState(1);
@@ -291,6 +293,18 @@ export function GlyphEditorModal({
   const pointRadius = Math.max(5, (upem * 0.011) / canvasZoom);
   const strokeUnit = Math.max(2, (upem * 0.004) / canvasZoom);
 
+  // 网格线：覆盖整个画布，线条对齐字形原点（x = k * step，步长 = upem / 每 Em 格数）；
+  // 每满 1 Em 的线为主线（颜色略深），其余为次线
+  const gridStep = upem / gridDensity;
+  const gridLineX: { x: number; major: boolean }[] = [];
+  for (let k = Math.ceil(-basePad / gridStep); basePad + k * gridStep <= baseVbWidth; k++) {
+    gridLineX.push({ x: basePad + k * gridStep, major: k % gridDensity === 0 });
+  }
+  const gridLineY: { y: number; major: boolean }[] = [];
+  for (let k = Math.ceil(-baselineY / gridStep); baselineY + k * gridStep <= baseVbHeight; k++) {
+    gridLineY.push({ y: baselineY + k * gridStep, major: k % gridDensity === 0 });
+  }
+
   return (
     <Modal isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Modal.Backdrop>
@@ -363,6 +377,34 @@ export function GlyphEditorModal({
                       <Grid className="w-3.5 h-3.5 mr-1" />
                       网格
                     </Button>
+                    <div className="flex items-center gap-2 pl-1">
+                      <span className="text-xs text-slate-600">密度</span>
+                      <div className="w-24 xl:w-32">
+                        <Slider
+                          aria-label="网格密度（每 Em 格数）"
+                          minValue={2}
+                          maxValue={32}
+                          step={1}
+                          value={gridDensity}
+                          isDisabled={!showGrid}
+                          onChange={(val) => {
+                            const num = Array.isArray(val) ? val[0] : val;
+                            setGridDensity(num);
+                          }}
+                        >
+                          <Slider.Track>
+                            <Slider.Fill />
+                            <Slider.Thumb />
+                          </Slider.Track>
+                        </Slider>
+                      </div>
+                      <span
+                        className="text-[11px] font-mono text-slate-500"
+                        title={`每格约 ${Math.round(gridStep)} 字体单位`}
+                      >
+                        {gridDensity}/em
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1">
@@ -412,33 +454,29 @@ export function GlyphEditorModal({
                     onPointerLeave={handlePointerUp}
                   >
                     {showGrid && (
-                      <g stroke="#e2e8f0" strokeWidth={1} vectorEffect="non-scaling-stroke">
-                        {Array.from({ length: 9 }).map((_, idx) => {
-                          const x = basePad + (idx - 1) * (upem / 4);
-                          return (
-                            <line
-                              key={`gx-${idx}`}
-                              x1={x}
-                              y1={0}
-                              x2={x}
-                              y2={baseVbHeight}
-                              vectorEffect="non-scaling-stroke"
-                            />
-                          );
-                        })}
-                        {Array.from({ length: 7 }).map((_, idx) => {
-                          const y = baselineY - (idx - 1) * (upem / 4);
-                          return (
-                            <line
-                              key={`gy-${idx}`}
-                              x1={0}
-                              y1={y}
-                              x2={baseVbWidth}
-                              y2={y}
-                              vectorEffect="non-scaling-stroke"
-                            />
-                          );
-                        })}
+                      <g strokeWidth={1} vectorEffect="non-scaling-stroke">
+                        {gridLineX.map(({ x, major }) => (
+                          <line
+                            key={`gx-${x}`}
+                            x1={x}
+                            y1={0}
+                            x2={x}
+                            y2={baseVbHeight}
+                            stroke={major ? '#cbd5e1' : '#e2e8f0'}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                        {gridLineY.map(({ y, major }) => (
+                          <line
+                            key={`gy-${y}`}
+                            x1={0}
+                            y1={y}
+                            x2={baseVbWidth}
+                            y2={y}
+                            stroke={major ? '#cbd5e1' : '#e2e8f0'}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
                       </g>
                     )}
 
