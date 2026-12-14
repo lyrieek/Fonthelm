@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import * as opentype from 'opentype.js';
-import { FONTS_DIR, execute, getDb, queryAll } from './db.js';
+import { FONTS_DIR, compactDatabase, execute, getDb, queryAll } from './db.js';
 import {
   buildExportOptions,
   createZipBuffer,
@@ -170,6 +170,26 @@ export async function getFontById(id: string) {
     [id]
   );
   return rows[0] || null;
+}
+
+export async function deleteFont(id: string) {
+  const font = await getFontById(id);
+  if (!font) return null;
+
+  await execute('DELETE FROM glyphs WHERE font_id = $1', [id]);
+  await execute('DELETE FROM fonts WHERE id = $1', [id]);
+
+  if (font.file_path) {
+    await fs.rm(font.file_path, { force: true }).catch(() => {});
+  }
+
+  const { beforeBytes, afterBytes } = await compactDatabase();
+  return {
+    deleted: true,
+    id,
+    dbSizeBefore: beforeBytes,
+    dbSizeAfter: afterBytes,
+  };
 }
 
 export async function queryGlyphs(fontId: string, { search = '', start = null, end = null, includeDeleted = false, limit = 120, offset = 0 }: { search?: string; start?: number | null; end?: number | null; includeDeleted?: boolean; limit?: number; offset?: number }) {

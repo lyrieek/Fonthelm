@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { ExportFontModal } from './components/ExportFontModal';
+import { FontManagerModal } from './components/FontManagerModal';
+import { FontSelectorPopover } from './components/FontSelectorPopover';
 import { GlyphEditorModal } from './components/GlyphEditorModal';
 import { RangeExplorer } from './components/RangeExplorer';
 import { TextSvgStudio } from './components/TextSvgStudio';
@@ -57,6 +59,7 @@ export default function App() {
   // Editor modal state
   const [editingGlyph, setEditingGlyph] = useState<GlyphItem | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [fontManagerOpen, setFontManagerOpen] = useState(false);
 
   // Block filter popover state
   const [blockPopoverOpen, setBlockPopoverOpen] = useState(false);
@@ -72,6 +75,12 @@ export default function App() {
       if (found) setSelectedFont(found);
     } else if (list.length > 0) {
       setSelectedFont((prev) => (prev ? list.find((f) => f.id === prev.id) || list[0] : list[0]));
+    } else {
+      setSelectedFont(null);
+      setGlyphs([]);
+      setGlyphTotal(0);
+      setRanges(null);
+      setOverrides(new Map());
     }
   }, []);
 
@@ -355,6 +364,26 @@ export default function App() {
     ]);
   };
 
+  const handleDeleteFont = async (fontId: string) => {
+    const res = await fetch(`/api/fonts/${fontId}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.error || '删除字体失败');
+    }
+    if (selectedFont?.id === fontId) {
+      setPage(0);
+      setRangeStart('');
+      setRangeEnd('');
+      setRangeLabel(null);
+      setSearchQuery('');
+      setEditingGlyph(null);
+    }
+    await fetchFonts();
+    return data;
+  };
+
   const handleSelectRange = (start: string, end: string, label?: string) => {
     setRangeStart(start);
     setRangeEnd(end);
@@ -395,9 +424,11 @@ export default function App() {
         ) : (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 relative z-10">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm">
-                <Type className="w-5 h-5" />
-              </div>
+              <img
+                src="/favicon.svg"
+                alt="Fonthelm"
+                className="w-9 h-9 rounded-xl shadow-sm shrink-0"
+              />
               <div>
                 <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-none">
                   Fonthelm
@@ -410,24 +441,15 @@ export default function App() {
 
             <div className="flex items-center gap-2.5">
               {fonts.length > 0 && (
-                <select
-                  aria-label="选择已加载字体"
-                  value={selectedFont?.id || ''}
-                  onChange={(e) => {
-                    const found = fonts.find((f) => f.id === e.target.value);
-                    if (found) {
-                      setSelectedFont(found);
-                      setPage(0);
-                    }
+                <FontSelectorPopover
+                  fonts={fonts}
+                  selectedFont={selectedFont}
+                  onSelectFont={(font) => {
+                    setSelectedFont(font);
+                    setPage(0);
                   }}
-                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {fonts.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.family_name} ({f.subfamily_name}) — {f.active_glyph_count} glyphs
-                    </option>
-                  ))}
-                </select>
+                  onOpenManager={() => setFontManagerOpen(true)}
+                />
               )}
 
               <input
@@ -878,6 +900,14 @@ export default function App() {
           />
         </>
       )}
+
+      <FontManagerModal
+        fonts={fonts}
+        selectedFont={selectedFont}
+        isOpen={fontManagerOpen}
+        onClose={() => setFontManagerOpen(false)}
+        onDeleteFont={handleDeleteFont}
+      />
     </div>
   );
 }

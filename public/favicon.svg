@@ -1,24 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="t d">
-  <title id="t">Fonthelm — Helm Wheel</title>
-  <desc id="d">Ship's helm wheel with a letter F hub</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="500" height="500">
+  <defs>
+    <g id="half-spoke">
+      <line x1="250" y1="132" x2="250" y2="74" stroke="#C8A265" stroke-width="2.6" stroke-linecap="round" opacity="0.65"/>
+      <path d="M 247.5 68 L 245.5 38 C 245.5 32, 254.5 32, 254.5 38 L 252.5 68 Z" fill="#C8A265" opacity="0.78"/>
+      <circle cx="250" cy="25" r="3" fill="#C8A265" opacity="0.65"/>
+    </g>
+  </defs>
 
-  <!-- spokes + handles -->
-  <g stroke="#0f172a" stroke-width="3.4" stroke-linecap="round" fill="#0f172a">
-    <g><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(45 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(90 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(135 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(180 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(225 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(270 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
-    <g transform="rotate(315 32 32)"><line x1="39" y1="32" x2="54" y2="32"/><circle cx="55.6" cy="32" r="3.1" stroke="none"/></g>
+  <rect width="500" height="500" rx="150" fill="#141E28"/>
+
+  <g id="tilted-half-helm" transform="rotate(-66 250 250)">
+    <use href="#half-spoke" transform="rotate(-67.5 250 250)"/>
+    <use href="#half-spoke" transform="rotate(-22.5 250 250)"/>
+    <use href="#half-spoke" transform="rotate(22.5 250 250)"/>
+    <use href="#half-spoke" transform="rotate(67.5 250 250)"/>
+
+    <path d="M 74 250 A 176 176 0 0 1 426 250" fill="none" stroke="#C8A265" stroke-width="6.5" stroke-linecap="round" opacity="0.75"/>
+    <path d="M 96 250 A 154 154 0 0 1 404 250" fill="none" stroke="#C8A265" stroke-width="1.8" stroke-linecap="round" opacity="0.45"/>
   </g>
 
-  <!-- rim -->
-  <circle cx="32" cy="32" r="15" fill="none" stroke="#0f172a" stroke-width="4.6"/>
+  <g id="calligraphy-zi" fill="#F2ECE1">
+    
+    <path d="M 202 34              C 228 48, 256 54, 278 46              C 300 38, 322 62, 316 86              C 310 106, 282 104, 258 88              C 236 73, 215 54, 202 34 Z"/>
 
-  <!-- hub -->
-  <circle cx="32" cy="32" r="9.8" fill="#2563eb"/>
-  <!-- <path d="M28.6 26.4 H35.8 V29 H31.2 V31.4 H34.9 V33.8 H31.2 V37.6 H28.6 Z" fill="#ffffff"/> -->
-  <path d="M30.8 25.8 H33.6 L37.6 38.2 H34.9 L34 35.4 H30.4 L29.5 38.2 H26.8 Z M32.2 28.6 L30.8 33.3 H33.6 Z" fill="#ffffff" fill-rule="evenodd" />
+    <path d="M 32 212              C 110 210, 165 178, 235 152              C 305 126, 375 112, 422 114              C 452 116, 470 136, 466 160              C 462 186, 418 214, 354 234              C 316 246, 286 248, 266 244              C 286 234, 336 218, 386 184              C 416 164, 422 146, 404 144              C 362 140, 294 164, 224 198              C 158 230, 96 242, 32 212 Z"/>
+
+    
+    <path fill-rule="evenodd" d="       M 142 282       C 188 282, 234 256, 274 236       C 296 236, 304 252, 294 276       C 284 300, 282 328, 292 350       C 332 340, 370 330, 396 334       C 412 336, 412 356, 394 362       C 368 368, 338 376, 312 384       C 312 426, 278 466, 226 470       C 176 474, 144 456, 150 426       C 156 396, 204 374, 266 358       C 264 332, 262 304, 256 286       C 222 298, 178 306, 142 282 Z       M 192 430       C 208 404, 246 388, 276 386       C 278 416, 252 440, 212 442       C 192 442, 186 438, 192 430 Z"/>
+  </g>
 </svg>

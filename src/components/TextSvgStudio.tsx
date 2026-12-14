@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Chip, Input, Label, Slider, TextArea } from '@heroui/react';
+import { Button, Card, Checkbox, Chip, Input, Label, Slider, TextArea } from '@heroui/react';
 import { Copy, Download, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { renderTextToSvg, type HarfBuzzFontHandle } from '../lib/harfbuzz';
 import type { FontInfo, GlyphItem } from '../types/font';
@@ -17,6 +17,7 @@ export function TextSvgStudio({ fontInfo, hbFont, overrides }: TextSvgStudioProp
   const [text, setText] = useState('Fonthelm Typography\nAaBbCc 012345');
   const [fillColor, setFillColor] = useState('#0f172a');
   const [copied, setCopied] = useState(false);
+  const [showBaseline, setShowBaseline] = useState(false);
 
   const previewPanelRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(760);
@@ -174,7 +175,7 @@ export function TextSvgStudio({ fontInfo, hbFont, overrides }: TextSvgStudioProp
 
       <Card className="p-5 bg-white border border-slate-200/80 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
               SVG 渲染预览
             </span>
@@ -183,6 +184,19 @@ export function TextSvgStudio({ fontInfo, hbFont, overrides }: TextSvgStudioProp
                 viewBox: {result.viewBox}
               </span>
             )}
+            <Checkbox
+              isSelected={showBaseline}
+              onChange={setShowBaseline}
+              isDisabled={!result}
+              aria-label="显示基线"
+            >
+              <Checkbox.Content className="text-xs text-slate-600 select-none">
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                基线
+              </Checkbox.Content>
+            </Checkbox>
           </div>
 
           {/* Zoom Bar */}
@@ -257,7 +271,7 @@ export function TextSvgStudio({ fontInfo, hbFont, overrides }: TextSvgStudioProp
             <span className="text-sm text-slate-500 mx-auto">正在加载 HarfBuzz WASM 引擎...</span>
           ) : result ? (
             <div
-              className="shrink-0 mx-auto"
+              className="relative shrink-0 mx-auto"
               style={{ width: `${displayWidth}px`, height: `${displayHeight}px` }}
             >
               <svg
@@ -272,6 +286,26 @@ export function TextSvgStudio({ fontInfo, hbFont, overrides }: TextSvgStudioProp
                     .replace(/<\/svg>\s*$/, ''),
                 }}
               />
+              {showBaseline && (
+                <svg
+                  viewBox={result.viewBox}
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  aria-hidden="true"
+                >
+                  {result.baselines.map((baselineY, idx) => (
+                    <line
+                      key={`baseline-${idx}`}
+                      x1={0}
+                      y1={baselineY}
+                      x2={result.width}
+                      y2={baselineY}
+                      stroke="#3b82f6"
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                </svg>
+              )}
             </div>
           ) : null}
         </div>

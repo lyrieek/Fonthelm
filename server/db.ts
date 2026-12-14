@@ -8,6 +8,21 @@ const DB_PATH = path.join(DATA_DIR, 'fonthelm.duckdb');
 
 let instance: any = null;
 let connection: any = null;
+let compactingPromise: Promise<{ beforeBytes: number; afterBytes: number }> | null = null;
+
+async function waitForCompaction() {
+  if (compactingPromise) {
+    await compactingPromise;
+  }
+}
+
+async function getFileSizeSafe(filePath: string): Promise<number> {
+  try {
+    return (await fs.stat(filePath)).size;
+  } catch {
+    return 0;
+  }
+}
 
 export async function initDatabase() {
   await fs.mkdir(FONTS_DIR, { recursive: true });
@@ -57,12 +72,74 @@ export function getDb() {
 }
 
 export async function queryAll(sql: string, params: any[] = []) {
+  await waitForCompaction();
   const db = getDb();
   const reader = await db.runAndReadAll(sql, params);
   return reader.getRowObjectsJson();
 }
 
 export async function execute(sql: string, params: any[] = []) {
+  await waitForCompaction();
   const db = getDb();
   return db.run(sql, params);
+}
+
+/**
+ * Rebuilds the DuckDB file into a fresh database via COPY FROM DATABASE
+ * so deleted rows' disk space is immediately released on the OS filesystem.
+ */
+export async function compactDatabase(): Promise<{ beforeBytes: number; afterBytes: number }> {
+  if (compactingPromise) {
+    return compactingPromise;
+  }
+
+  compactingPromise = (async () => {
+    const db = getDb();
+    const compactPath = path.join(DATA_DIR, 'fonthelm.compact.duckdb');
+    const walPath = `${DB_PATH}.wal`;
+    const beforeBytes = (await getFileSizeSafe(DB_PATH)) + (await getFileSizeSafe(walPath));
+
+    try {
+      await db.run('CHECKPOINT;');
+      const reader = await db.runAndReadAll('SELECT current_database() AS db_name;');
+      const dbName = String(reader.getRowObjectsJson()[0]?.db_name || 'fonthelm').replace(/"/g, '""');
+
+      await fs.rm(compactPath, { force: true });
+      await fs.rm(`${compactPath}.wal`, { force: true });
+
+      const escapedCompactPath = compactPath.replace(/\\/g, '/').replace(/'/g, "''");
+      await db.run(`ATTACH '${escapedCompactPath}' AS compact_db;`);
+      await db.run(`COPY FROM DATABASE "${dbName}" TO compact_db;`);
+      await db.run('DETACH compact_db;');
+
+      connection?.closeSync?.();
+      instance?.closeSync?.();
+      connection = null;
+      instance = null;
+
+      await fs.rm(DB_PATH, { force: true });
+      await fs.rm(walPath, { force: true });
+      await fs.rename(compactPath, DB_PATH);
+
+      instance = await DuckDBInstance.create(DB_PATH);
+      connection = await instance.connect();
+
+      const afterBytes = (await getFileSizeSafe(DB_PATH)) + (await getFileSizeSafe(walPath));
+      return { beforeBytes, afterBytes };
+    } catch (err) {
+      await fs.rm(compactPath, { force: true }).catch(() => {});
+      await fs.rm(`${compactPath}.wal`, { force: true }).catch(() => {});
+      if (!connection) {
+        instance = await DuckDBInstance.create(DB_PATH);
+        connection = await instance.connect();
+      }
+      throw err;
+    }
+  })();
+
+  try {
+    return await compactingPromise;
+  } finally {
+    compactingPromise = null;
+  }
 }

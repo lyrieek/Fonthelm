@@ -42,6 +42,8 @@ export interface RenderTextSvgResult {
   viewBox: string;
   width: number;
   height: number;
+  /** 每行基线的 Y 坐标（SVG viewBox 空间），顺序与输入文本行一致 */
+  baselines: number[];
   shapedGlyphs: ShapedGlyphInfo[];
 }
 
@@ -62,6 +64,7 @@ export function renderTextToSvg({
   const lines = (text || ' ').split(/\r?\n/);
   const pathElements: string[] = [];
   const allShaped: ShapedGlyphInfo[] = [];
+  const baselines: number[] = [];
 
   let maxLineWidth = upem;
 
@@ -75,6 +78,7 @@ export function renderTextToSvg({
 
     let cursorX = padding;
     const baselineY = padding + ascender + lineIdx * lineHeight;
+    baselines.push(round2(baselineY));
 
     for (const item of shaped) {
       const glyphId = item.codepoint;
@@ -145,6 +149,7 @@ export function renderTextToSvg({
     viewBox,
     width: totalWidth,
     height: totalHeight,
+    baselines,
     shapedGlyphs: allShaped,
   };
 }

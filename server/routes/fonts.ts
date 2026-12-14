@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  deleteFont,
   deleteGlyph,
   exportFont,
   getExportOptions,
@@ -64,6 +65,12 @@ export default async function fontRoutes(fastify: any) {
     const font = await getFontById(request.params.id);
     if (!font) return reply.code(404).send({ error: 'Font not found' });
     return font;
+  });
+
+  fastify.delete('/api/fonts/:id', async (request: any, reply: any) => {
+    const result = await deleteFont(request.params.id);
+    if (!result) return reply.code(404).send({ error: 'Font not found' });
+    return result;
   });
 
   fastify.get('/api/fonts/:id/binary', async (request: any, reply: any) => {
