@@ -886,6 +886,7 @@ export default function App() {
           <GlyphEditorModal
             glyph={editingGlyph}
             fontInfo={selectedFont}
+            hasOtherFonts={fonts.length > 1}
             isOpen={Boolean(editingGlyph)}
             onClose={() => setEditingGlyph(null)}
             onSave={handleSaveGlyph}

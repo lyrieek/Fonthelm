@@ -4,15 +4,17 @@ import { Eye, Save, Trash2, X } from 'lucide-react';
 import { useCanvasViewport } from '../hooks/useCanvasViewport';
 import { useGlyphPathHistory } from '../hooks/useGlyphPathHistory';
 import { getPathBBox, parseSvgPath, translatePath } from '../lib/svgPath';
-import type { FontInfo, GlyphItem } from '../types/font';
+import type { FontInfo, GlyphItem, ReferenceGlyphItem } from '../types/font';
 import { GlyphCanvas } from './glyph-editor/GlyphCanvas';
 import { GlyphCanvasToolbar } from './glyph-editor/GlyphCanvasToolbar';
 import { GlyphMetadataForm } from './glyph-editor/GlyphMetadataForm';
+import { GlyphReferencePanel } from './glyph-editor/GlyphReferencePanel';
 import { GlyphTransformPanel } from './glyph-editor/GlyphTransformPanel';
 
 interface GlyphEditorModalProps {
   glyph: GlyphItem | null;
   fontInfo: FontInfo;
+  hasOtherFonts?: boolean;
   isOpen: boolean;
   onClose: () => void;
   onSave: (
@@ -25,6 +27,7 @@ interface GlyphEditorModalProps {
 export function GlyphEditorModal({
   glyph,
   fontInfo,
+  hasOtherFonts = false,
   isOpen,
   onClose,
   onSave,
@@ -44,6 +47,8 @@ export function GlyphEditorModal({
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [activeRefGlyph, setActiveRefGlyph] = useState<ReferenceGlyphItem | null>(null);
+  const [hasReferences, setHasReferences] = useState(false);
 
   const {
     svgPath,
@@ -77,6 +82,8 @@ export function GlyphEditorModal({
       resetHistory(glyph.svg_path || '');
       resetViewport();
       setTransformResetKey((k) => k + 1);
+      setActiveRefGlyph(null);
+      setHasReferences(false);
     }
   }, [glyph, resetHistory, resetViewport]);
 
@@ -255,6 +262,15 @@ export function GlyphEditorModal({
                   snapToGrid={snapToGrid}
                   gridDensity={gridDensity}
                   outlineOnly={outlineOnly}
+                  referenceOverlay={
+                    activeRefGlyph
+                      ? {
+                          svgPath: activeRefGlyph.svg_path,
+                          scale: upem / (activeRefGlyph.units_per_em || 1000),
+                          label: activeRefGlyph.family_name || activeRefGlyph.filename,
+                        }
+                      : null
+                  }
                   onPreviewPath={handleCanvasPreview}
                   onCommitPath={commitPathChange}
                 />
@@ -286,6 +302,16 @@ export function GlyphEditorModal({
                   onChangePath={commitPathChange}
                   onClearPath={() => commitPathChange('')}
                   onResetAll={handleResetAll}
+                  compact={hasReferences}
+                />
+
+                <GlyphReferencePanel
+                  fontId={fontInfo.id}
+                  unicode={glyph.unicode}
+                  enabled={isOpen && hasOtherFonts && glyph.unicode !== null}
+                  activeRefFontId={activeRefGlyph?.font_id ?? null}
+                  onSelectReference={setActiveRefGlyph}
+                  onHasReferencesChange={setHasReferences}
                 />
               </div>
             </Modal.Body>

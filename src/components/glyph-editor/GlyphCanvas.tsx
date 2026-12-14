@@ -27,6 +27,11 @@ interface GlyphCanvasProps {
   snapToGrid: boolean;
   gridDensity: number;
   outlineOnly: boolean;
+  referenceOverlay?: {
+    svgPath: string;
+    scale: number;
+    label: string;
+  } | null;
   onPreviewPath: (nextPath: string) => void;
   onCommitPath: (nextPath: string) => void;
 }
@@ -50,6 +55,7 @@ export function GlyphCanvas({
   snapToGrid,
   gridDensity,
   outlineOnly,
+  referenceOverlay,
   onPreviewPath,
   onCommitPath,
 }: GlyphCanvasProps) {
@@ -229,6 +235,25 @@ export function GlyphCanvas({
           />
 
           <g transform={`translate(${basePad}, ${baselineY})`}>
+            {referenceOverlay && referenceOverlay.svgPath.trim() && (
+              <g
+                transform={
+                  referenceOverlay.scale !== 1
+                    ? `scale(${referenceOverlay.scale})`
+                    : undefined
+                }
+                pointerEvents="none"
+              >
+                <path
+                  d={referenceOverlay.svgPath}
+                  fill="rgba(59, 130, 246, 0.14)"
+                  stroke="rgba(37, 99, 235, 0.45)"
+                  strokeWidth={strokeUnit / (referenceOverlay.scale || 1)}
+                  strokeDasharray={`${strokeUnit * 3 / (referenceOverlay.scale || 1)} ${strokeUnit * 2 / (referenceOverlay.scale || 1)}`}
+                />
+              </g>
+            )}
+
             {svgPath.trim() && (
               <path
                 d={svgPath}
@@ -277,6 +302,12 @@ export function GlyphCanvas({
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" /> 曲线锚点
           <span className="w-2 h-2 bg-amber-500 inline-block ml-2" /> 控制柄
+          {referenceOverlay && (
+            <span className="inline-flex items-center gap-1 ml-2 text-blue-600">
+              <span className="w-2 h-2 rounded-xs bg-blue-400/50 border border-blue-500 inline-block" />
+              参考: {referenceOverlay.label}
+            </span>
+          )}
         </span>
         <span>Ctrl+滚轮缩放 · Alt+拖动平移视口 · 直接拖动节点</span>
       </div>

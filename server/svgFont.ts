@@ -1,6 +1,14 @@
 import path from 'node:path';
 import zlib from 'node:zlib';
-import * as opentype from 'opentype.js';
+import * as opentypeModule from 'opentype.js';
+
+const opentype: typeof opentypeModule = (() => {
+  const mod = opentypeModule as Record<string, any>;
+  if (typeof mod.parse === 'function') return mod as typeof opentypeModule;
+  const def = mod['default'];
+  if (typeof def?.parse === 'function') return def as typeof opentypeModule;
+  return (def?.['default'] ?? mod) as typeof opentypeModule;
+})();
 
 const TOKEN_RE = /([MLHVCSQTZmlhvcsqtz])|([-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?)/g;
 

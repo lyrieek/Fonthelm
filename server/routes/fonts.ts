@@ -8,6 +8,7 @@ import {
   getFontById,
   getFontRanges,
   getGlyphOverrides,
+  getReferenceGlyphs,
   listFonts,
   parseAndStoreFont,
   parseCodepointInput,
@@ -111,6 +112,22 @@ export default async function fontRoutes(fastify: any) {
     const font = await getFontById(request.params.id);
     if (!font) return reply.code(404).send({ error: 'Font not found' });
     return getGlyphOverrides(request.params.id);
+  });
+
+  fastify.get('/api/fonts/:id/glyph-references', async (request: any, reply: any) => {
+    const font = await getFontById(request.params.id);
+    if (!font) return reply.code(404).send({ error: 'Font not found' });
+
+    const { unicode = '', limit = '4', offset = '0' } = request.query || {};
+    const cp = parseCodepointInput(unicode);
+    if (cp === null || !Number.isInteger(cp) || cp < 0) {
+      return reply.code(400).send({ error: 'Invalid unicode codepoint' });
+    }
+
+    return getReferenceGlyphs(request.params.id, cp, {
+      limit: Math.min(Math.max(Number(limit) || 4, 1), 24),
+      offset: Math.max(Number(offset) || 0, 0),
+    });
   });
 
   fastify.patch('/api/fonts/:id/glyphs/:glyphIndex', async (request: any, reply: any) => {

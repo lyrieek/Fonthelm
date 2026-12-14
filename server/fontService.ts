@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import * as opentype from 'opentype.js';
+import * as opentypeModule from 'opentype.js';
 import { FONTS_DIR, compactDatabase, execute, getDb, queryAll } from './db.js';
 import {
   buildExportOptions,
@@ -12,6 +12,14 @@ import {
   type ExportFormatId,
 } from './exportUtils.js';
 import { parseSvgFontToSfnt, svgPathToOpentypePath } from './svgFont.js';
+
+const opentype: typeof opentypeModule = (() => {
+  const mod = opentypeModule as Record<string, any>;
+  if (typeof mod.parse === 'function') return mod as typeof opentypeModule;
+  const def = mod['default'];
+  if (typeof def?.parse === 'function') return def as typeof opentypeModule;
+  return (def?.['default'] ?? mod) as typeof opentypeModule;
+})();
 
 export const UNICODE_BLOCKS = [
   { name: 'Basic Latin', start: 0x0000, end: 0x007f },
@@ -342,6 +350,69 @@ export async function getGlyphOverrides(fontId: string) {
      WHERE font_id = $1 AND (is_modified = TRUE OR is_deleted = TRUE)`,
     [fontId]
   );
+}
+
+export async function getReferenceGlyphs(
+  fontId: string,
+  unicode: number,
+  { limit = 4, offset = 0 }: { limit?: number; offset?: number } = {}
+) {
+  const block = UNICODE_BLOCKS.find((b) => unicode >= b.start && unicode <= b.end) ?? null;
+
+  const countRows = await queryAll(
+    `SELECT COUNT(DISTINCT g.font_id)::INTEGER AS total
+     FROM glyphs g
+     JOIN fonts f ON f.id = g.font_id
+     WHERE g.font_id != $1
+       AND NOT g.is_deleted
+       AND g.unicode = $2`,
+    [fontId, unicode]
+  );
+  const total = countRows[0]?.total ?? 0;
+
+  if (total === 0) {
+    return {
+      blockName: block?.name ?? null,
+      total: 0,
+      hasMore: false,
+      items: [],
+    };
+  }
+
+  const items = await queryAll(
+    `SELECT
+       f.id AS font_id,
+       f.family_name,
+       f.subfamily_name,
+       f.filename,
+       f.units_per_em,
+       f.ascender,
+       f.descender,
+       g.glyph_index,
+       g.unicode,
+       g.unicode_hex,
+       g.char_text,
+       g.name,
+       g.advance_width,
+       g.left_side_bearing,
+       g.svg_path
+     FROM glyphs g
+     JOIN fonts f ON f.id = g.font_id
+     WHERE g.font_id != $1
+       AND NOT g.is_deleted
+       AND g.unicode = $2
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY g.glyph_index ASC) = 1
+     ORDER BY f.created_at DESC, f.id ASC
+     LIMIT $3 OFFSET $4`,
+    [fontId, unicode, limit, offset]
+  );
+
+  return {
+    blockName: block?.name ?? null,
+    total,
+    hasMore: offset + items.length < total,
+    items,
+  };
 }
 
 

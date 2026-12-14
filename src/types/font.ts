@@ -83,3 +83,28 @@ export interface FontExportOptionsResponse {
   sourceBytes: number;
   options: ExportFormatOption[];
 }
+
+export interface ReferenceGlyphItem {
+  font_id: string;
+  family_name: string;
+  subfamily_name: string;
+  filename: string;
+  units_per_em: number;
+  ascender: number;
+  descender: number;
+  glyph_index: number;
+  unicode: number;
+  unicode_hex: string | null;
+  char_text: string | null;
+  name: string;
+  advance_width: number;
+  left_side_bearing: number;
+  svg_path: string;
+}
+
+export interface GlyphReferencesResponse {
+  blockName: string | null;
+  total: number;
+  hasMore: boolean;
+  items: ReferenceGlyphItem[];
+}

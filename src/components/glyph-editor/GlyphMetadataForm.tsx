@@ -12,6 +12,7 @@ interface GlyphMetadataFormProps {
   onChangePath: (value: string) => void;
   onClearPath: () => void;
   onResetAll: () => void;
+  compact?: boolean;
 }
 
 export function GlyphMetadataForm({
@@ -25,6 +26,7 @@ export function GlyphMetadataForm({
   onChangePath,
   onClearPath,
   onResetAll,
+  compact = false,
 }: GlyphMetadataFormProps) {
   return (
     <>
@@ -58,7 +60,7 @@ export function GlyphMetadataForm({
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col">
+      <div className={compact ? 'flex flex-col shrink-0' : 'flex-1 flex flex-col'}>
         <div className="flex items-center justify-between mb-1">
           <Label className="text-xs font-medium text-slate-700">SVG 轮廓路径 (Path d)</Label>
           <div className="flex items-center gap-3">
@@ -81,7 +83,7 @@ export function GlyphMetadataForm({
         <TextArea
           value={svgPath}
           onChange={(e) => onChangePath(e.target.value)}
-          rows={7}
+          rows={compact ? 4 : 7}
           className="w-full font-mono text-xs leading-relaxed"
           placeholder="M100 0 L400 -700 L700 0 Z"
         />
