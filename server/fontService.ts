@@ -1,8 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import opentype from 'opentype.js';
+import zlib from 'node:zlib';
+import * as opentype from 'opentype.js';
 import { FONTS_DIR, execute, getDb, queryAll } from './db.js';
+import {
+  buildExportOptions,
+  createZipBuffer,
+  fontToSvgFont,
+  sfntToWoff,
+  type ExportFormatId,
+} from './exportUtils.js';
+import { parseSvgFontToSfnt, svgPathToOpentypePath } from './svgFont.js';
 
 export const UNICODE_BLOCKS = [
   { name: 'Basic Latin', start: 0x0000, end: 0x007f },
@@ -52,19 +61,29 @@ export function parseCodepointInput(input: string | null) {
 }
 
 function getFontName(font: any, key: string, fallback: string) {
-  const names = font.names?.[key];
+  const names =
+    font.names?.[key] ||
+    font.names?.windows?.[key] ||
+    font.names?.macintosh?.[key] ||
+    font.names?.unicode?.[key];
   if (!names) return fallback;
   return names.en || Object.values(names)[0] || fallback;
 }
 
 export async function parseAndStoreFont(buffer: Buffer, filename: string) {
-  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+  const ext = path.extname(filename).toLowerCase() || '.ttf';
+  const isSvgFont = ext === '.svg' || ext === '.svgz';
+  const storedBuffer = isSvgFont ? parseSvgFontToSfnt(buffer, filename) : buffer;
+  const arrayBuffer = storedBuffer.buffer.slice(
+    storedBuffer.byteOffset,
+    storedBuffer.byteOffset + storedBuffer.byteLength
+  ) as ArrayBuffer;
   const font = opentype.parse(arrayBuffer);
 
   const id = crypto.randomUUID();
-  const ext = path.extname(filename) || '.ttf';
-  const filePath = path.join(FONTS_DIR, `${id}${ext}`);
-  await fs.writeFile(filePath, buffer);
+  const storedExt = isSvgFont ? '.ttf' : ext;
+  const filePath = path.join(FONTS_DIR, `${id}${storedExt}`);
+  await fs.writeFile(filePath, storedBuffer);
 
   const familyName = getFontName(font, 'fontFamily', path.basename(filename, ext));
   const subfamilyName = getFontName(font, 'fontSubfamily', 'Regular');
@@ -305,163 +324,68 @@ export async function getGlyphOverrides(fontId: string) {
   );
 }
 
-const TOKEN_RE = /([MLCSQZmlcsqz])|([-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?)/g;
 
-function svgPathToOpentypePath(d: string) {
-  if (!d || !d.trim()) return null;
-  const path = new opentype.Path();
-  const tokens: string[] = [];
-  let match: RegExpExecArray | null;
-  TOKEN_RE.lastIndex = 0;
-  while ((match = TOKEN_RE.exec(d)) !== null) {
-    tokens.push(match[0]);
+
+async function detectOutlinesFormat(filePath: string): Promise<'truetype' | 'cff'> {
+  const fh = await fs.open(filePath, 'r');
+  try {
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await fh.read(header, 0, 12, 0);
+    if (bytesRead < 8) return 'truetype';
+    const sig = header.subarray(0, 4).toString('ascii');
+    if (sig === 'OTTO') return 'cff';
+    if (sig === 'wOFF') {
+      const flavor = header.subarray(4, 8).toString('ascii');
+      return flavor === 'OTTO' ? 'cff' : 'truetype';
+    }
+    return 'truetype';
+  } finally {
+    await fh.close();
   }
-
-  let i = 0;
-  let currentCmd = '';
-  let cx = 0;
-  let cy = 0;
-  let sx = 0;
-  let sy = 0;
-
-  const nextNum = () => parseFloat(tokens[i++] || '0');
-  const isCmd = (t: string) => /^[a-zA-Z]$/.test(t);
-  const flipY = (y: number) => -y;
-
-  while (i < tokens.length) {
-    if (isCmd(tokens[i])) {
-      currentCmd = tokens[i++];
-    }
-
-    if (currentCmd === 'Z' || currentCmd === 'z') {
-      path.close();
-      cx = sx;
-      cy = sy;
-      currentCmd = '';
-      continue;
-    }
-
-    if (i >= tokens.length || isCmd(tokens[i])) continue;
-
-    switch (currentCmd) {
-      case 'M': {
-        const x = nextNum();
-        const y = flipY(nextNum());
-        cx = x;
-        cy = y;
-        sx = x;
-        sy = y;
-        path.moveTo(x, y);
-        currentCmd = 'L';
-        break;
-      }
-      case 'm': {
-        const x = cx + nextNum();
-        const y = cy + flipY(nextNum());
-        cx = x;
-        cy = y;
-        sx = x;
-        sy = y;
-        path.moveTo(x, y);
-        currentCmd = 'l';
-        break;
-      }
-      case 'L': {
-        const x = nextNum();
-        const y = flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.lineTo(x, y);
-        break;
-      }
-      case 'l': {
-        const x = cx + nextNum();
-        const y = cy + flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.lineTo(x, y);
-        break;
-      }
-      case 'H': {
-        const x = nextNum();
-        cx = x;
-        path.lineTo(x, cy);
-        break;
-      }
-      case 'h': {
-        const x = cx + nextNum();
-        cx = x;
-        path.lineTo(x, cy);
-        break;
-      }
-      case 'V': {
-        const y = flipY(nextNum());
-        cy = y;
-        path.lineTo(cx, y);
-        break;
-      }
-      case 'v': {
-        const y = cy + flipY(nextNum());
-        cy = y;
-        path.lineTo(cx, y);
-        break;
-      }
-      case 'Q': {
-        const x1 = nextNum();
-        const y1 = flipY(nextNum());
-        const x = nextNum();
-        const y = flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.quadTo(x1, y1, x, y);
-        break;
-      }
-      case 'q': {
-        const x1 = cx + nextNum();
-        const y1 = cy + flipY(nextNum());
-        const x = cx + nextNum();
-        const y = cy + flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.quadTo(x1, y1, x, y);
-        break;
-      }
-      case 'C': {
-        const x1 = nextNum();
-        const y1 = flipY(nextNum());
-        const x2 = nextNum();
-        const y2 = flipY(nextNum());
-        const x = nextNum();
-        const y = flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.curveTo(x1, y1, x2, y2, x, y);
-        break;
-      }
-      case 'c': {
-        const x1 = cx + nextNum();
-        const y1 = cy + flipY(nextNum());
-        const x2 = cx + nextNum();
-        const y2 = cy + flipY(nextNum());
-        const x = cx + nextNum();
-        const y = cy + flipY(nextNum());
-        cx = x;
-        cy = y;
-        path.curveTo(x1, y1, x2, y2, x, y);
-        break;
-      }
-      default: {
-        i++;
-        break;
-      }
-    }
-  }
-  return path;
 }
 
-export async function exportFont(fontId: string, format = 'ttf') {
+export async function getExportOptions(fontId: string) {
   const fontRow = await getFontById(fontId);
   if (!fontRow) return null;
+
+  const stat = await fs.stat(fontRow.file_path);
+  const outlinesFormat = await detectOutlinesFormat(fontRow.file_path);
+  const sourceExt = path.extname(fontRow.filename || fontRow.file_path);
+  const options = buildExportOptions(
+    outlinesFormat,
+    stat.size,
+    sourceExt,
+    Number(fontRow.active_glyph_count ?? fontRow.glyph_count ?? 0),
+    Number(fontRow.glyph_count ?? 0)
+  );
+
+  return {
+    outlinesFormat,
+    sourceBytes: stat.size,
+    options,
+  };
+}
+
+export async function exportFont(
+  fontId: string,
+  formatsInput: string | string[] = ['ttf'],
+  options?: { compressSvgz?: boolean }
+) {
+  const fontRow = await getFontById(fontId);
+  if (!fontRow) return null;
+
+  const rawList = Array.isArray(formatsInput) ? formatsInput : [formatsInput];
+  const validSet = new Set<ExportFormatId>();
+  let compressSvgz = Boolean(options?.compressSvgz);
+  for (const item of rawList) {
+    const fmt = String(item).toLowerCase();
+    if (fmt === 'ttf' || fmt === 'otf' || fmt === 'woff' || fmt === 'svg') {
+      validSet.add(fmt);
+    } else if (fmt === 'svgz') {
+      validSet.add('svg');
+      compressSvgz = true;
+    }
+  }
 
   const buffer = await fs.readFile(fontRow.file_path);
   const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
@@ -479,9 +403,7 @@ export async function exportFont(fontId: string, format = 'ttf') {
     overrides.set(row.glyph_index, row);
   }
 
-  const ext = format === 'otf' ? '.otf' : '.ttf';
-  const baseName = (fontRow.family_name || fontRow.filename).replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
-  const outName = `${baseName}${ext}`;
+  const baseName = (fontRow.family_name || fontRow.filename).replace(/[^a-z0-9_-]+/gi, '_').toLowerCase() || 'font';
 
   for (let i = 0; i < font.glyphs.length; i++) {
     const glyph = font.glyphs.get(i);
@@ -504,6 +426,63 @@ export async function exportFont(fontId: string, format = 'ttf') {
     }
   }
 
-  const ab = font.toArrayBuffer();
-  return { buffer: Buffer.from(ab), filename: outName };
+  const formats: ExportFormatId[] =
+    validSet.size > 0
+      ? Array.from(validSet)
+      : [font.outlinesFormat === 'cff' ? 'otf' : 'ttf'];
+
+  let cachedSfnt: Buffer | null = null;
+  const getSfntBuffer = () => {
+    if (!cachedSfnt) {
+      cachedSfnt = Buffer.from(font.toArrayBuffer());
+    }
+    return cachedSfnt;
+  };
+
+  const entries: { name: string; data: Buffer; contentType: string }[] = [];
+  for (const fmt of formats) {
+    if (fmt === 'ttf' || fmt === 'otf') {
+      entries.push({
+        name: `${baseName}.${fmt}`,
+        data: getSfntBuffer(),
+        contentType: fmt === 'otf' ? 'font/otf' : 'font/ttf',
+      });
+    } else if (fmt === 'woff') {
+      entries.push({
+        name: `${baseName}.woff`,
+        data: sfntToWoff(getSfntBuffer()),
+        contentType: 'font/woff',
+      });
+    } else if (fmt === 'svg') {
+      const svgBuffer = Buffer.from(fontToSvgFont(font, fontRow), 'utf8');
+      if (compressSvgz) {
+        entries.push({
+          name: `${baseName}.svgz`,
+          data: zlib.gzipSync(svgBuffer, { level: 9 }),
+          contentType: 'application/octet-stream',
+        });
+      } else {
+        entries.push({
+          name: `${baseName}.svg`,
+          data: svgBuffer,
+          contentType: 'image/svg+xml; charset=utf-8',
+        });
+      }
+    }
+  }
+
+  if (entries.length === 1) {
+    return {
+      buffer: entries[0].data,
+      filename: entries[0].name,
+      contentType: entries[0].contentType,
+    };
+  }
+
+  const zipBuffer = createZipBuffer(entries.map(({ name, data }) => ({ name, data })));
+  return {
+    buffer: zipBuffer,
+    filename: `${baseName}_fonts.zip`,
+    contentType: 'application/zip',
+  };
 }

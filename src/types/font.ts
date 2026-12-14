@@ -63,3 +63,23 @@ export interface ShapedGlyphInfo {
   overridden: boolean;
   deleted: boolean;
 }
+
+export type ExportFormatId = 'ttf' | 'otf' | 'woff' | 'svg';
+
+export interface ExportFormatOption {
+  id: ExportFormatId;
+  label: string;
+  extension: string;
+  title: string;
+  description: string;
+  useCase: string;
+  estimatedBytes: number;
+  isNative: boolean;
+  recommended: boolean;
+}
+
+export interface FontExportOptionsResponse {
+  outlinesFormat: 'truetype' | 'cff';
+  sourceBytes: number;
+  options: ExportFormatOption[];
+}

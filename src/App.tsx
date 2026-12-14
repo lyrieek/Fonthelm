@@ -16,11 +16,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { ExportFontModal } from './components/ExportFontModal';
 import { GlyphEditorModal } from './components/GlyphEditorModal';
 import { RangeExplorer } from './components/RangeExplorer';
 import { TextSvgStudio } from './components/TextSvgStudio';
 import { createHarfBuzzFont, type HarfBuzzFontHandle } from './lib/harfbuzz';
-import type { FontInfo, FontRangesResponse, GlyphItem } from './types/font';
+import type { ExportFormatId, FontInfo, FontRangesResponse, GlyphItem } from './types/font';
 
 const PAGE_SIZE = 72;
 
@@ -55,6 +56,7 @@ export default function App() {
 
   // Editor modal state
   const [editingGlyph, setEditingGlyph] = useState<GlyphItem | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   // Block filter popover state
   const [blockPopoverOpen, setBlockPopoverOpen] = useState(false);
@@ -185,15 +187,18 @@ export default function App() {
     setUploading(true);
     setErrorMsg(null);
     try {
+      if (!/\.(ttf|otf|woff|svg|svgz)$/i.test(file.name)) {
+        throw new Error(`不支持的字体文件「${file.name}」，仅支持 .ttf、.otf、.woff、.svg、.svgz 格式`);
+      }
       const formData = new FormData();
       formData.append('file', file);
       const res = await fetch('/api/fonts/upload', {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data.error || 'Upload failed');
+        throw new Error(data?.error || data?.message || `上传失败 (${res.status})`);
       }
       setPage(0);
       setRangeStart('');
@@ -243,12 +248,10 @@ export default function App() {
     }
     setIsDragOver(false);
     if (!isFileDrag(e)) return;
-    const files = Array.from(e.dataTransfer.files).filter((f) =>
-      /\.(ttf|otf|woff)$/i.test(f.name)
-    );
-    if (files.length > 0) {
-      handleUploadFile(files[0]);
-    }
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    if (droppedFiles.length === 0) return;
+    const supportedFile = droppedFiles.find((f) => /\.(ttf|otf|woff|svg|svgz)$/i.test(f.name));
+    handleUploadFile(supportedFile ?? droppedFiles[0]);
   };
 
   const handleLoadSample = async () => {
@@ -273,15 +276,15 @@ export default function App() {
     }
   };
 
-  const handleExportFont = async () => {
-    if (!selectedFont) return;
+  const handleExportFont = async (formats: ExportFormatId[], compressSvgz = false) => {
+    if (!selectedFont || formats.length === 0) return;
     setExporting(true);
     setErrorMsg(null);
     try {
       const res = await fetch(`/api/fonts/${selectedFont.id}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ format: 'ttf' }),
+        body: JSON.stringify({ formats, compressSvgz }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -294,7 +297,12 @@ export default function App() {
       const baseName = (selectedFont.family_name || selectedFont.filename)
         .replace(/[^a-z0-9_-]+/gi, '_')
         .toLowerCase();
-      a.download = `${baseName}.ttf`;
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const filenameMatch = disposition.match(/filename="([^"]+)"/i);
+      const singleExt = formats[0] === 'svg' && compressSvgz ? 'svgz' : formats[0];
+      a.download =
+        filenameMatch?.[1] ||
+        (formats.length > 1 ? `${baseName}_fonts.zip` : `${baseName}.${singleExt}`);
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -382,7 +390,7 @@ export default function App() {
           <div className="flex flex-col items-center justify-center h-full gap-2">
             <Upload className="w-8 h-8 text-blue-600" />
             <div className="text-sm font-medium text-blue-900">拖放字体文件到这里上传</div>
-            <div className="text-xs text-blue-700">支持 .ttf · .otf · .woff</div>
+            <div className="text-xs text-blue-700">支持 .ttf · .otf · .woff · .svg · .svgz</div>
           </div>
         ) : (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 relative z-10">
@@ -425,7 +433,7 @@ export default function App() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".ttf,.otf,.woff"
+                accept=".ttf,.otf,.woff,.svg,.svgz"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -458,7 +466,7 @@ export default function App() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onPress={handleExportFont}
+                  onPress={() => setExportModalOpen(true)}
                   isDisabled={exporting}
                 >
                   <Download className="w-4 h-4 mr-1.5" />
@@ -491,7 +499,7 @@ export default function App() {
             </div>
             <h2 className="text-xl font-semibold text-slate-900">欢迎使用 Fonthelm</h2>
             <p className="text-sm text-slate-500 max-w-md mt-2">
-              上传 `.ttf` / `.otf` 字体文件，或点击加载系统示例字体，即可进行字形预览、单字编辑与删除、Unicode 范围查询以及 HarfBuzz 文本 SVG 渲染导出。
+              上传 `.ttf` / `.otf` / `.woff` / `.svg` / `.svgz` 字体文件，或点击加载系统示例字体，即可进行字形预览、单字编辑与删除、Unicode 范围查询以及 HarfBuzz 文本 SVG 渲染导出。
             </p>
             <div className="flex items-center gap-3 mt-6">
               <Button variant="primary" onPress={() => fileInputRef.current?.click()} isDisabled={uploading}>
@@ -852,14 +860,23 @@ export default function App() {
       </main>
 
       {selectedFont && (
-        <GlyphEditorModal
-          glyph={editingGlyph}
-          fontInfo={selectedFont}
-          isOpen={Boolean(editingGlyph)}
-          onClose={() => setEditingGlyph(null)}
-          onSave={handleSaveGlyph}
-          onDelete={handleDeleteGlyph}
-        />
+        <>
+          <GlyphEditorModal
+            glyph={editingGlyph}
+            fontInfo={selectedFont}
+            isOpen={Boolean(editingGlyph)}
+            onClose={() => setEditingGlyph(null)}
+            onSave={handleSaveGlyph}
+            onDelete={handleDeleteGlyph}
+          />
+          <ExportFontModal
+            fontInfo={selectedFont}
+            isOpen={exportModalOpen}
+            exporting={exporting}
+            onClose={() => setExportModalOpen(false)}
+            onExport={handleExportFont}
+          />
+        </>
       )}
     </div>
   );

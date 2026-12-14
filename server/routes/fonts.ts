@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   deleteGlyph,
   exportFont,
+  getExportOptions,
   getFontById,
   getFontRanges,
   getGlyphOverrides,
@@ -26,17 +27,23 @@ export default async function fontRoutes(fastify: any) {
   });
 
   fastify.post('/api/fonts/upload', async (request: any, reply: any) => {
-    const file = await request.file();
-    if (!file) {
-      return reply.code(400).send({ error: 'No font file uploaded' });
-    }
-    const buffer = await file.toBuffer();
     try {
+      const file = await request.file();
+      if (!file) {
+        return reply.code(400).send({ error: 'No font file uploaded' });
+      }
+      if (!/\.(ttf|otf|woff|svg|svgz)$/i.test(file.filename)) {
+        return reply.code(400).send({
+          error: `不支持的字体文件「${file.filename}」，仅支持 .ttf、.otf、.woff、.svg、.svgz 格式`,
+        });
+      }
+      const buffer = await file.toBuffer();
       const font = await parseAndStoreFont(buffer, file.filename);
       return reply.code(201).send(font);
     } catch (err: any) {
       request.log.error(err);
-      return reply.code(400).send({ error: `Failed to parse font: ${err.message}` });
+      const status = err?.statusCode && Number.isInteger(err.statusCode) ? err.statusCode : 400;
+      return reply.code(status).send({ error: `Failed to parse font: ${err.message}` });
     }
   });
 
@@ -119,14 +126,27 @@ export default async function fontRoutes(fastify: any) {
     return result;
   });
 
+  fastify.get('/api/fonts/:id/export-options', async (request: any, reply: any) => {
+    const result = await getExportOptions(request.params.id);
+    if (!result) return reply.code(404).send({ error: 'Font not found' });
+    return result;
+  });
+
   fastify.post('/api/fonts/:id/export', async (request: any, reply: any) => {
     const font = await getFontById(request.params.id);
     if (!font) return reply.code(404).send({ error: 'Font not found' });
-    const { format = 'ttf' } = request.body || {};
-    const result = await exportFont(request.params.id, format);
+    const body = request.body || {};
+    const formats = Array.isArray(body.formats)
+      ? body.formats
+      : body.format
+        ? [body.format]
+        : ['ttf'];
+    const result = await exportFont(request.params.id, formats, {
+      compressSvgz: Boolean(body.compressSvgz),
+    });
     if (!result) return reply.code(404).send({ error: 'Font not found' });
     return reply
-      .header('Content-Type', 'application/octet-stream')
+      .header('Content-Type', result.contentType || 'application/octet-stream')
       .header('Content-Disposition', `attachment; filename="${result.filename}"`)
       .send(result.buffer);
   });

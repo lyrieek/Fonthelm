@@ -10,6 +10,7 @@ export default defineConfig({
     },
   },
   build: {
+    outDir: 'dist/client',
     target: 'esnext',
   },
   optimizeDeps: {
