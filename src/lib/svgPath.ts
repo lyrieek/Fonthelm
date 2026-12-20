@@ -254,6 +254,14 @@ export function translatePath(d: string, dx: number, dy: number): string {
   return mapPathPoints(d, (pt) => ({ x: pt.x + dx, y: pt.y + dy }));
 }
 
+export function scalePathFromOrigin(d: string, scale: number): string {
+  if (scale === 1) return d;
+  return mapPathPoints(d, (pt) => ({
+    x: pt.x * scale,
+    y: pt.y * scale,
+  }));
+}
+
 export function scalePath(d: string, sx: number, sy: number): string {
   const cmds = parseSvgPath(d);
   const bbox = getPathBBox(cmds);

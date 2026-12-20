@@ -3,7 +3,8 @@ import { Button, Chip, Modal } from '@heroui/react';
 import { Eye, Save, Trash2, X } from 'lucide-react';
 import { useCanvasViewport } from '../hooks/useCanvasViewport';
 import { useGlyphPathHistory } from '../hooks/useGlyphPathHistory';
-import { getPathBBox, parseSvgPath, translatePath } from '../lib/svgPath';
+import { getPathBBox, parseSvgPath, scalePathFromOrigin, translatePath } from '../lib/svgPath';
+import { isReferenceComparableCodepoint } from '../lib/unicodeFilter';
 import type { FontInfo, GlyphItem, ReferenceGlyphItem } from '../types/font';
 import { GlyphCanvas } from './glyph-editor/GlyphCanvas';
 import { GlyphCanvasToolbar } from './glyph-editor/GlyphCanvasToolbar';
@@ -139,6 +140,17 @@ export function GlyphEditorModal({
     setLsb(String(Math.round(bbox.minX)));
   };
 
+  const handleApplyRefAdvanceWidth = (ref: ReferenceGlyphItem) => {
+    const scale = upem / (ref.units_per_em || 1000);
+    setAdvanceWidth(String(Math.max(0, Math.round((ref.advance_width || 0) * scale))));
+  };
+
+  const handleApplyRefOutline = (ref: ReferenceGlyphItem) => {
+    if (!ref.svg_path?.trim()) return;
+    const scale = upem / (ref.units_per_em || 1000);
+    commitPathChange(scalePathFromOrigin(ref.svg_path, scale));
+  };
+
   const origName = glyph.name || '';
   const origAdv = Number(glyph.advance_width ?? 0);
   const origLsb = Number(glyph.left_side_bearing ?? 0);
@@ -268,6 +280,7 @@ export function GlyphEditorModal({
                           svgPath: activeRefGlyph.svg_path,
                           scale: upem / (activeRefGlyph.units_per_em || 1000),
                           label: activeRefGlyph.family_name || activeRefGlyph.filename,
+                          advanceWidth: activeRefGlyph.advance_width,
                         }
                       : null
                   }
@@ -308,9 +321,11 @@ export function GlyphEditorModal({
                 <GlyphReferencePanel
                   fontId={fontInfo.id}
                   unicode={glyph.unicode}
-                  enabled={isOpen && hasOtherFonts && glyph.unicode !== null}
-                  activeRefFontId={activeRefGlyph?.font_id ?? null}
+                  enabled={isOpen && hasOtherFonts && isReferenceComparableCodepoint(glyph.unicode)}
+                  activeRefGlyph={activeRefGlyph}
                   onSelectReference={setActiveRefGlyph}
+                  onApplyAdvanceWidth={handleApplyRefAdvanceWidth}
+                  onApplyOutline={handleApplyRefOutline}
                   onHasReferencesChange={setHasReferences}
                 />
               </div>

@@ -100,6 +100,7 @@ export interface ReferenceGlyphItem {
   advance_width: number;
   left_side_bearing: number;
   svg_path: string;
+  same_family?: boolean;
 }
 
 export interface GlyphReferencesResponse {

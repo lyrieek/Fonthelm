@@ -9,8 +9,10 @@ interface GlyphReferencePanelProps {
   fontId: string;
   unicode: number | null;
   enabled: boolean;
-  activeRefFontId: string | null;
+  activeRefGlyph: ReferenceGlyphItem | null;
   onSelectReference: (item: ReferenceGlyphItem | null) => void;
+  onApplyAdvanceWidth?: (item: ReferenceGlyphItem) => void;
+  onApplyOutline?: (item: ReferenceGlyphItem) => void;
   onHasReferencesChange?: (hasRefs: boolean) => void;
 }
 
@@ -18,8 +20,10 @@ export function GlyphReferencePanel({
   fontId,
   unicode,
   enabled,
-  activeRefFontId,
+  activeRefGlyph,
   onSelectReference,
+  onApplyAdvanceWidth,
+  onApplyOutline,
   onHasReferencesChange,
 }: GlyphReferencePanelProps) {
   const [items, setItems] = useState<ReferenceGlyphItem[]>([]);
@@ -157,14 +161,36 @@ export function GlyphReferencePanel({
           </span>
         </div>
 
-        {activeRefFontId ? (
-          <button
-            type="button"
-            onClick={() => onSelectReference(null)}
-            className="text-[11px] text-blue-600 hover:text-blue-800 cursor-pointer shrink-0"
-          >
-            取消叠加
-          </button>
+        {activeRefGlyph ? (
+          <div className="flex items-center gap-2 shrink-0">
+            {onApplyAdvanceWidth && (
+              <button
+                type="button"
+                onClick={() => onApplyAdvanceWidth(activeRefGlyph)}
+                className="text-[11px] text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                title="按当前 UPM 比例套用参考字形的 Advance Width"
+              >
+                套用字宽
+              </button>
+            )}
+            {onApplyOutline && activeRefGlyph.svg_path?.trim() && (
+              <button
+                type="button"
+                onClick={() => onApplyOutline(activeRefGlyph)}
+                className="text-[11px] text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                title="按当前 UPM 比例导入参考字形轮廓（可撤销）"
+              >
+                导入轮廓
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectReference(null)}
+              className="text-[11px] text-blue-600 hover:text-blue-800 cursor-pointer"
+            >
+              取消叠加
+            </button>
+          </div>
         ) : (
           <span className="text-[11px] text-slate-400 inline-flex items-center gap-1 shrink-0">
             <Sparkles className="w-3 h-3" />
@@ -186,7 +212,7 @@ export function GlyphReferencePanel({
             const vbW = Math.max(item.advance_width || 0, upem * 0.6) + pad * 2;
             const vbH = ascender - descender + pad * 2;
             const baseY = pad + ascender;
-            const isActive = activeRefFontId === item.font_id;
+            const isActive = activeRefGlyph?.font_id === item.font_id;
 
             return (
               <button
@@ -232,12 +258,19 @@ export function GlyphReferencePanel({
                 </div>
 
                 <div className="w-full mt-1">
-                  <div
-                    className={`text-[11px] font-medium truncate ${
-                      isActive ? 'text-blue-700' : 'text-slate-700'
-                    }`}
-                  >
-                    {item.family_name || item.filename}
+                  <div className="flex items-center justify-center gap-1">
+                    {item.same_family && (
+                      <span className="px-1 py-px rounded bg-blue-100 text-blue-700 text-[9px] font-medium shrink-0">
+                        同族
+                      </span>
+                    )}
+                    <span
+                      className={`text-[11px] font-medium truncate ${
+                        isActive ? 'text-blue-700' : 'text-slate-700'
+                      }`}
+                    >
+                      {item.family_name || item.filename}
+                    </span>
                   </div>
                   <div className="text-[10px] text-slate-400 truncate">
                     {item.subfamily_name || 'Regular'}

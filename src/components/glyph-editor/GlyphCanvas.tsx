@@ -31,6 +31,7 @@ interface GlyphCanvasProps {
     svgPath: string;
     scale: number;
     label: string;
+    advanceWidth?: number;
   } | null;
   onPreviewPath: (nextPath: string) => void;
   onCommitPath: (nextPath: string) => void;
@@ -233,6 +234,18 @@ export function GlyphCanvas({
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
           />
+          {referenceOverlay && referenceOverlay.advanceWidth !== undefined && (
+            <line
+              x1={basePad + referenceOverlay.advanceWidth * referenceOverlay.scale}
+              y1={vbY}
+              x2={basePad + referenceOverlay.advanceWidth * referenceOverlay.scale}
+              y2={vbY + vbHeight}
+              stroke="rgba(37, 99, 235, 0.55)"
+              strokeDasharray="3 3"
+              strokeWidth={1.2}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
 
           <g transform={`translate(${basePad}, ${baselineY})`}>
             {referenceOverlay && referenceOverlay.svgPath.trim() && (
@@ -306,6 +319,15 @@ export function GlyphCanvas({
             <span className="inline-flex items-center gap-1 ml-2 text-blue-600">
               <span className="w-2 h-2 rounded-xs bg-blue-400/50 border border-blue-500 inline-block" />
               参考: {referenceOverlay.label}
+              {referenceOverlay.advanceWidth !== undefined && (() => {
+                const refAw = Math.round(referenceOverlay.advanceWidth * referenceOverlay.scale);
+                const diff = Math.round(advanceWidth) - refAw;
+                return (
+                  <span className="text-[10px] font-mono text-blue-500">
+                    (AW {refAw}{diff !== 0 ? `, ${diff > 0 ? '+' : ''}${diff}` : ''})
+                  </span>
+                );
+              })()}
             </span>
           )}
         </span>

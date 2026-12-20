@@ -352,6 +352,58 @@ export async function getGlyphOverrides(fontId: string) {
   );
 }
 
+export function isPrivateUseCodepoint(cp: number): boolean {
+  return (
+    (cp >= 0xe000 && cp <= 0xf8ff) ||
+    (cp >= 0xf0000 && cp <= 0xffffd) ||
+    (cp >= 0x100000 && cp <= 0x10fffd)
+  );
+}
+
+export function isInvisibleCodepoint(cp: number): boolean {
+  if ((cp >= 0x0000 && cp <= 0x001f) || (cp >= 0x007f && cp <= 0x009f)) return true;
+  if (
+    cp === 0x0020 ||
+    cp === 0x00a0 ||
+    cp === 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200a) ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    cp === 0x202f ||
+    cp === 0x205f ||
+    cp === 0x3000
+  ) {
+    return true;
+  }
+  if (
+    cp === 0x00ad ||
+    cp === 0x034f ||
+    cp === 0x061c ||
+    cp === 0x115f ||
+    cp === 0x1160 ||
+    cp === 0x17b4 ||
+    cp === 0x17b5 ||
+    cp === 0x180e ||
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2060 && cp <= 0x206f) ||
+    cp === 0x3164 ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    cp === 0xfeff ||
+    cp === 0xffa0 ||
+    (cp >= 0xfff9 && cp <= 0xfffb) ||
+    (cp >= 0xe0100 && cp <= 0xe01ef)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isReferenceComparableCodepoint(cp: number | null | undefined): cp is number {
+  if (cp === null || cp === undefined || !Number.isInteger(cp) || cp < 0) return false;
+  return !isPrivateUseCodepoint(cp) && !isInvisibleCodepoint(cp);
+}
+
 export async function getReferenceGlyphs(
   fontId: string,
   unicode: number,
@@ -359,13 +411,23 @@ export async function getReferenceGlyphs(
 ) {
   const block = UNICODE_BLOCKS.find((b) => unicode >= b.start && unicode <= b.end) ?? null;
 
+  if (!isReferenceComparableCodepoint(unicode)) {
+    return {
+      blockName: block?.name ?? null,
+      total: 0,
+      hasMore: false,
+      items: [],
+    };
+  }
+
   const countRows = await queryAll(
     `SELECT COUNT(DISTINCT g.font_id)::INTEGER AS total
      FROM glyphs g
      JOIN fonts f ON f.id = g.font_id
      WHERE g.font_id != $1
        AND NOT g.is_deleted
-       AND g.unicode = $2`,
+       AND g.unicode = $2
+       AND TRIM(COALESCE(g.svg_path, '')) != ''`,
     [fontId, unicode]
   );
   const total = countRows[0]?.total ?? 0;
@@ -380,7 +442,12 @@ export async function getReferenceGlyphs(
   }
 
   const items = await queryAll(
-    `SELECT
+    `WITH target AS (
+       SELECT LOWER(TRIM(COALESCE(family_name, ''))) AS fam
+       FROM fonts
+       WHERE id = $1
+     )
+     SELECT
        f.id AS font_id,
        f.family_name,
        f.subfamily_name,
@@ -395,14 +462,17 @@ export async function getReferenceGlyphs(
        g.name,
        g.advance_width,
        g.left_side_bearing,
-       g.svg_path
+       g.svg_path,
+       (COALESCE(target.fam, '') != '' AND LOWER(TRIM(COALESCE(f.family_name, ''))) = target.fam) AS same_family
      FROM glyphs g
      JOIN fonts f ON f.id = g.font_id
+     LEFT JOIN target ON TRUE
      WHERE g.font_id != $1
        AND NOT g.is_deleted
        AND g.unicode = $2
+       AND TRIM(COALESCE(g.svg_path, '')) != ''
      QUALIFY ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY g.glyph_index ASC) = 1
-     ORDER BY f.created_at DESC, f.id ASC
+     ORDER BY same_family DESC, f.created_at DESC, f.id ASC
      LIMIT $3 OFFSET $4`,
     [fontId, unicode, limit, offset]
   );
