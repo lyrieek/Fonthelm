@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "@heroui/react/styles";
 
+@theme {
+  --color-baseline: #9333ea;
+}
+
 @layer base {
   body {
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

@@ -35,6 +35,8 @@ export interface RenderTextSvgOptions {
   fillColor?: string;
   padding?: number;
   lineHeightMultiplier?: number;
+  /** 覆盖行高（字体坐标单位）；传入时优先于 lineHeightMultiplier */
+  lineHeight?: number;
 }
 
 export interface RenderTextSvgResult {
@@ -55,11 +57,12 @@ export function renderTextToSvg({
   fillColor = '#0f172a',
   padding = 120,
   lineHeightMultiplier = 1.25,
+  lineHeight: lineHeightOverride,
 }: RenderTextSvgOptions): RenderTextSvgResult {
   const upem = fontInfo.units_per_em || hbFont.upem || 1000;
   const ascender = fontInfo.ascender || Math.round(upem * 0.8);
   const descender = fontInfo.descender || Math.round(-upem * 0.2);
-  const lineHeight = Math.round(upem * lineHeightMultiplier);
+  const lineHeight = lineHeightOverride ?? Math.round(upem * lineHeightMultiplier);
 
   const lines = (text || ' ').split(/\r?\n/);
   const pathElements: string[] = [];

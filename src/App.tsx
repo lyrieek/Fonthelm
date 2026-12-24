@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Card, Chip, Input, Popover, Spinner, Tabs } from '@heroui/react';
+import { Button, Card, Checkbox, Chip, Input, Popover, Spinner, Tabs } from '@heroui/react';
 import {
   Check,
   ChevronDown,
@@ -7,8 +7,11 @@ import {
   ChevronRight,
   Download,
   FileCode2,
+  Filter,
   Grid3X3,
   Layers,
+  Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -23,9 +26,44 @@ import { GlyphEditorModal } from './components/GlyphEditorModal';
 import { RangeExplorer } from './components/RangeExplorer';
 import { TextSvgStudio } from './components/TextSvgStudio';
 import { createHarfBuzzFont, type HarfBuzzFontHandle } from './lib/harfbuzz';
-import type { ExportFormatId, FontInfo, FontRangesResponse, GlyphItem } from './types/font';
+import type {
+  ExportFormatId,
+  FontInfo,
+  FontRangesResponse,
+  GlyphItem,
+  GlyphStatusFilter,
+} from './types/font';
 
 const PAGE_SIZE = 72;
+
+const GLYPH_STATUS_GROUPS: {
+  title: string;
+  items: {
+    id: GlyphStatusFilter;
+    label: string;
+    description: string;
+  }[];
+}[] = [
+  {
+    title: '覆盖范围',
+    items: [
+      { id: 'implemented', label: '仅已实现', description: '仅显示当前字体已包含的字形' },
+      { id: 'missing', label: '仅未实现', description: '仅显示所选区间或全部区块缺失的码位' },
+      { id: 'all', label: '所有区间', description: '按码位顺序合并显示已实现与未实现' },
+    ],
+  },
+  {
+    title: '状态细分',
+    items: [
+      { id: 'modified', label: '已修改', description: '查看本次编辑过或新建的字形' },
+      { id: 'deleted', label: '已删除', description: '查看软删除的字形并支持一键恢复' },
+      { id: 'empty', label: '空轮廓 / 空白', description: '有字形条目但 SVG 轮廓为空' },
+      { id: 'unmapped', label: '未映射码位', description: '无 Unicode 码位的连字或变体字形' },
+    ],
+  },
+];
+
+const GLYPH_STATUS_ITEMS = GLYPH_STATUS_GROUPS.flatMap((g) => g.items);
 
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -50,10 +88,14 @@ export default function App() {
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [rangeLabel, setRangeLabel] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<GlyphStatusFilter>('implemented');
+  const [hideInvisible, setHideInvisible] = useState(false);
+  const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
   const [page, setPage] = useState(0);
 
   // Ranges state
   const [ranges, setRanges] = useState<FontRangesResponse | null>(null);
+  const [rangesFontId, setRangesFontId] = useState<string | null>(null);
   const [rangesLoading, setRangesLoading] = useState(false);
 
   // Editor modal state
@@ -80,6 +122,7 @@ export default function App() {
       setGlyphs([]);
       setGlyphTotal(0);
       setRanges(null);
+      setRangesFontId(null);
       setOverrides(new Map());
     }
   }, []);
@@ -146,6 +189,7 @@ export default function App() {
       const res = await fetch(`/api/fonts/${fontId}/ranges`);
       if (res.ok) {
         setRanges(await res.json());
+        setRangesFontId(fontId);
       }
     } finally {
       setRangesLoading(false);
@@ -153,14 +197,28 @@ export default function App() {
   }, []);
 
   const fetchGlyphs = useCallback(
-    async (fontId: string, opts?: { pageOverride?: number; start?: string; end?: string; search?: string }) => {
+    async (
+      fontId: string,
+      opts?: {
+        pageOverride?: number;
+        start?: string;
+        end?: string;
+        search?: string;
+        status?: GlyphStatusFilter;
+        hideInvisible?: boolean;
+      }
+    ) => {
       setGlyphLoading(true);
       try {
         const currentPage = opts?.pageOverride ?? page;
+        const effectiveStatus = opts?.status ?? statusFilter;
+        const effectiveHideInvisible = opts?.hideInvisible ?? hideInvisible;
         const params = new URLSearchParams({
           limit: String(PAGE_SIZE),
           offset: String(currentPage * PAGE_SIZE),
+          status: effectiveStatus,
         });
+        if (effectiveHideInvisible) params.set('hideInvisible', 'true');
         const q = opts?.search !== undefined ? opts.search : searchQuery;
         const s = opts?.start !== undefined ? opts.start : rangeStart;
         const e = opts?.end !== undefined ? opts.end : rangeEnd;
@@ -178,7 +236,7 @@ export default function App() {
         setGlyphLoading(false);
       }
     },
-    [page, searchQuery, rangeStart, rangeEnd]
+    [page, searchQuery, rangeStart, rangeEnd, statusFilter, hideInvisible]
   );
 
   useEffect(() => {
@@ -190,7 +248,7 @@ export default function App() {
   useEffect(() => {
     if (!selectedFont) return;
     fetchGlyphs(selectedFont.id);
-  }, [selectedFont?.id, page, rangeStart, rangeEnd, fetchGlyphs]);
+  }, [selectedFont?.id, page, rangeStart, rangeEnd, statusFilter, hideInvisible, fetchGlyphs]);
 
   const handleUploadFile = async (file: File) => {
     setUploading(true);
@@ -336,6 +394,50 @@ export default function App() {
     if (!res.ok) {
       const data = await res.json();
       setErrorMsg(data.error || '保存字形失败');
+      return;
+    }
+    await Promise.all([
+      fetchGlyphs(selectedFont.id),
+      fetchOverrides(selectedFont.id),
+      fetchRanges(selectedFont.id),
+      fetchFonts(selectedFont.id),
+    ]);
+  };
+
+  const handleCreateGlyph = async (payload: {
+    unicode: number;
+    svg_path: string;
+    advance_width: number;
+    left_side_bearing: number;
+    name: string;
+  }) => {
+    if (!selectedFont) return;
+    const res = await fetch(`/api/fonts/${selectedFont.id}/glyphs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const data = await res.json();
+      setErrorMsg(data.error || '新建字形失败');
+      return;
+    }
+    await Promise.all([
+      fetchGlyphs(selectedFont.id),
+      fetchOverrides(selectedFont.id),
+      fetchRanges(selectedFont.id),
+      fetchFonts(selectedFont.id),
+    ]);
+  };
+
+  const handleRestoreGlyph = async (glyphIndex: number) => {
+    if (!selectedFont) return;
+    const res = await fetch(`/api/fonts/${selectedFont.id}/glyphs/${glyphIndex}/restore`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const data = await res.json();
+      setErrorMsg(data.error || '恢复字形失败');
       return;
     }
     await Promise.all([
@@ -619,18 +721,119 @@ export default function App() {
                         setPage(0);
                         fetchGlyphs(selectedFont.id, { pageOverride: 0 });
                       }}
-                      className="flex items-center gap-2 flex-1 min-w-64 max-w-2xl"
+                      className="flex flex-wrap items-center gap-2 flex-1 min-w-64 max-w-3xl"
                     >
                       <Input
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="搜索字符、名称或码位 (如 A, U+0041)..."
-                        className="flex-1"
+                        placeholder="搜索字符、名称、码位或区间 (如 U+4E00-U+4EFF)..."
+                        className="flex-1 min-w-52"
                       />
                       <Button type="submit" variant="secondary" size="sm">
                         <Search className="w-4 h-4 mr-1" />
                         搜索
                       </Button>
+
+                      <Popover isOpen={statusPopoverOpen} onOpenChange={setStatusPopoverOpen}>
+                        <Popover.Trigger>
+                          <Button
+                            type="button"
+                            variant={
+                              statusFilter === 'implemented' && !hideInvisible
+                                ? 'secondary'
+                                : 'primary'
+                            }
+                            size="sm"
+                            aria-label="筛选字形实现状态"
+                          >
+                            <Filter className="w-3.5 h-3.5 mr-1.5" />
+                            {GLYPH_STATUS_ITEMS.find((opt) => opt.id === statusFilter)?.label}
+                            <ChevronDown className="w-3.5 h-3.5 ml-1" />
+                          </Button>
+                        </Popover.Trigger>
+                        <Popover.Content placement="bottom start">
+                          <Popover.Dialog className="w-80 max-h-96 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-2.5 flex flex-col gap-2.5">
+                            {GLYPH_STATUS_GROUPS.map((group) => (
+                              <div key={group.title} className="flex flex-col gap-0.5">
+                                <div className="text-[11px] font-semibold text-slate-500 px-2 py-0.5">
+                                  {group.title}
+                                </div>
+                                {group.items.map((opt) => {
+                                  const isSelected = statusFilter === opt.id;
+                                  const badgeCount =
+                                    opt.id === 'modified'
+                                      ? ranges?.summary.modified_glyphs
+                                      : opt.id === 'deleted'
+                                        ? ranges?.summary.deleted_glyphs
+                                        : undefined;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setStatusFilter(opt.id);
+                                        setPage(0);
+                                        setStatusPopoverOpen(false);
+                                      }}
+                                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-start justify-between gap-2 transition-colors cursor-pointer ${
+                                        isSelected
+                                          ? 'bg-blue-50 text-blue-700 font-medium'
+                                          : 'hover:bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1.5">
+                                          <span>{opt.label}</span>
+                                          {badgeCount !== undefined && badgeCount > 0 && (
+                                            <span
+                                              className={`text-[10px] font-mono px-1.5 py-px rounded ${
+                                                opt.id === 'deleted'
+                                                  ? 'bg-rose-50 text-rose-600'
+                                                  : 'bg-amber-50 text-amber-700'
+                                              }`}
+                                            >
+                                              {badgeCount}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[10px] font-normal text-slate-400 mt-0.5">
+                                          {opt.description}
+                                        </div>
+                                      </div>
+                                      {isSelected && (
+                                        <Check className="w-3.5 h-3.5 shrink-0 text-blue-600 mt-0.5" />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ))}
+
+                            <div className="border-t border-slate-100 pt-2 px-1.5">
+                              <Checkbox
+                                isSelected={hideInvisible}
+                                onChange={(checked) => {
+                                  setHideInvisible(checked);
+                                  setPage(0);
+                                }}
+                                aria-label="隐藏控制字符、私有区与不可见字符"
+                              >
+                                <Checkbox.Content className="text-xs text-slate-600 select-none">
+                                  <Checkbox.Control>
+                                    <Checkbox.Indicator />
+                                  </Checkbox.Control>
+                                  <span className="flex flex-col">
+                                    <span>隐藏控制 / 私有区 / 不可见字符</span>
+                                    <span className="text-[10px] text-slate-400">
+                                      作用于「仅未实现 / 所有区间」
+                                    </span>
+                                  </span>
+                                </Checkbox.Content>
+                              </Checkbox>
+                            </div>
+                          </Popover.Dialog>
+                        </Popover.Content>
+                      </Popover>
 
                       <Popover isOpen={blockPopoverOpen} onOpenChange={setBlockPopoverOpen}>
                         <Popover.Trigger>
@@ -700,6 +903,10 @@ export default function App() {
                                 })
                                 .map((block) => {
                                   const isSelected = rangeLabel === block.name;
+                                  const missingCount = Math.max(
+                                    0,
+                                    block.totalInBlock - block.glyphCount
+                                  );
                                   return (
                                     <button
                                       key={block.name}
@@ -718,11 +925,21 @@ export default function App() {
                                         <div className="truncate">{block.name}</div>
                                         <div className="text-[10px] font-mono text-slate-400">
                                           {block.startHex} – {block.endHex}
+                                          {missingCount > 0 && (
+                                            <span className="ml-1.5 text-amber-600/80 font-sans">
+                                              缺 {missingCount}
+                                            </span>
+                                          )}
                                         </div>
                                       </div>
-                                      <span className="shrink-0 text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                                        {block.glyphCount}
-                                      </span>
+                                      <div className="shrink-0 text-right font-mono">
+                                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 block">
+                                          {block.glyphCount}/{block.totalInBlock}
+                                        </span>
+                                        <span className="text-[10px] text-slate-400">
+                                          {block.coveragePercent}%
+                                        </span>
+                                      </div>
                                     </button>
                                   );
                                 })}
@@ -747,7 +964,21 @@ export default function App() {
                         </Chip>
                       )}
                       <span className="text-xs text-slate-500">
-                        共 {glyphTotal} 个字形 · 第 {page + 1} / {totalPages} 页
+                        共 {glyphTotal}{' '}
+                        {statusFilter === 'missing'
+                          ? '个未实现'
+                          : statusFilter === 'all'
+                            ? '个码位'
+                            : statusFilter === 'modified'
+                              ? '个已修改'
+                              : statusFilter === 'deleted'
+                                ? '个已删除'
+                                : statusFilter === 'empty'
+                                  ? '个空轮廓'
+                                  : statusFilter === 'unmapped'
+                                    ? '个未映射'
+                                    : '个字形'}{' '}
+                        · 第 {page + 1} / {totalPages} 页
                       </span>
                     </div>
                   </div>
@@ -760,11 +991,55 @@ export default function App() {
                       </div>
                     ) : glyphs.length === 0 ? (
                       <Card className="p-12 text-center text-sm text-slate-500 bg-white border border-slate-200">
-                        没有找到匹配的字形。
+                        {statusFilter === 'missing' && !searchQuery.trim()
+                          ? '当前范围内没有未实现的码位。'
+                          : '没有找到匹配的字形。'}
                       </Card>
                     ) : (
                       <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-2.5 pb-2">
                       {glyphs.map((glyph) => {
+                        if (glyph.is_missing) {
+                          const cp = glyph.unicode ?? 0;
+                          const isPrintable =
+                            cp >= 0x20 && !(cp >= 0x7f && cp <= 0x9f) && Boolean(glyph.char_text?.trim());
+                          return (
+                            <div
+                              key={`missing-${cp}`}
+                              onClick={() =>
+                                setEditingGlyph({
+                                  ...glyph,
+                                  advance_width: selectedFont.units_per_em || 1000,
+                                })
+                              }
+                              title={`${glyph.unicode_hex} 未实现 · 点击新建该字形`}
+                              className="group relative rounded-xl bg-slate-50/70 border border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/40 p-2.5 flex flex-col items-center cursor-pointer transition-all select-none"
+                            >
+                              <span className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-blue-50 text-blue-600 transition-opacity">
+                                <Plus className="w-3 h-3" />
+                              </span>
+                              <div className="w-full aspect-square flex items-center justify-center">
+                                <span
+                                  className={
+                                    isPrintable
+                                      ? 'text-2xl text-slate-400/75 group-hover:text-blue-500/80 leading-none transition-colors'
+                                      : 'text-lg text-slate-300 leading-none'
+                                  }
+                                >
+                                  {isPrintable ? glyph.char_text : '·'}
+                                </span>
+                              </div>
+                              <div className="w-full text-center mt-1">
+                                <div className="text-[10px] font-medium text-slate-400 group-hover:text-blue-600 truncate">
+                                  未实现
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-400">
+                                  {glyph.unicode_hex}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }
+
                         const upem = selectedFont.units_per_em || 1000;
                         const ascender = selectedFont.ascender || Math.round(upem * 0.8);
                         const descender = selectedFont.descender || Math.round(-upem * 0.2);
@@ -777,25 +1052,50 @@ export default function App() {
                           <div
                             key={glyph.glyph_index}
                             onClick={() => setEditingGlyph(glyph)}
-                            className="group relative rounded-xl bg-white border border-slate-200 hover:border-blue-500 hover:shadow-sm p-2.5 flex flex-col items-center cursor-pointer transition-all"
+                            className={`group relative rounded-xl border p-2.5 flex flex-col items-center cursor-pointer transition-all ${
+                              glyph.is_deleted
+                                ? 'bg-rose-50/40 border-rose-200 hover:border-rose-400'
+                                : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-sm'
+                            }`}
                           >
-                            {glyph.is_modified && (
+                            {glyph.is_deleted ? (
                               <span
-                                title="已修改"
-                                className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-amber-500"
+                                title="已删除"
+                                className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-rose-500"
                               />
+                            ) : (
+                              glyph.is_modified && (
+                                <span
+                                  title="已修改"
+                                  className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-amber-500"
+                                />
+                              )
                             )}
-                            <button
-                              type="button"
-                              title="删除字形"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteGlyph(glyph.glyph_index);
-                              }}
-                              className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-rose-50 text-rose-600 hover:bg-rose-100 transition-opacity cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                            {glyph.is_deleted ? (
+                              <button
+                                type="button"
+                                title="恢复字形"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRestoreGlyph(glyph.glyph_index);
+                                }}
+                                className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-opacity cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                title="删除字形"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteGlyph(glyph.glyph_index);
+                                }}
+                                className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-rose-50 text-rose-600 hover:bg-rose-100 transition-opacity cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
 
                             <div className="w-full aspect-square flex items-center justify-center">
                               <svg viewBox={`0 0 ${vbW} ${vbH}`} className="w-12 h-12">
@@ -873,8 +1173,14 @@ export default function App() {
                 />
               </Tabs.Panel>
 
-              <Tabs.Panel id="svg" className="pt-3 flex-1 min-h-0 overflow-y-auto pr-1">
-                <TextSvgStudio fontInfo={selectedFont} hbFont={hbFont} overrides={overrides} />
+              <Tabs.Panel id="svg" className="pt-3 flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pr-1">
+                <TextSvgStudio
+                  fontInfo={selectedFont}
+                  fonts={fonts}
+                  ranges={rangesFontId === selectedFont.id ? ranges : null}
+                  hbFont={hbFont}
+                  overrides={overrides}
+                />
               </Tabs.Panel>
             </Tabs>
           </>
@@ -890,6 +1196,8 @@ export default function App() {
             isOpen={Boolean(editingGlyph)}
             onClose={() => setEditingGlyph(null)}
             onSave={handleSaveGlyph}
+            onCreate={handleCreateGlyph}
+            onRestore={handleRestoreGlyph}
             onDelete={handleDeleteGlyph}
           />
           <ExportFontModal

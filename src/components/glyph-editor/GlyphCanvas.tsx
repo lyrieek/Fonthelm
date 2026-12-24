@@ -210,7 +210,7 @@ export function GlyphCanvas({
             y1={baselineY}
             x2={vbX + vbWidth}
             y2={baselineY}
-            stroke="#3b82f6"
+            className="stroke-baseline"
             strokeWidth={1.5}
             vectorEffect="non-scaling-stroke"
           />
@@ -311,10 +311,11 @@ export function GlyphCanvas({
         </svg>
       </div>
 
-      <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-        <span className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 px-1">
+        <span className="flex items-center gap-1.5 flex-wrap">
           <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" /> 曲线锚点
           <span className="w-2 h-2 bg-amber-500 inline-block ml-2" /> 控制柄
+          <span className="w-3 h-0.5 bg-baseline inline-block ml-2" /> 基线
           {referenceOverlay && (
             <span className="inline-flex items-center gap-1 ml-2 text-blue-600">
               <span className="w-2 h-2 rounded-xs bg-blue-400/50 border border-blue-500 inline-block" />

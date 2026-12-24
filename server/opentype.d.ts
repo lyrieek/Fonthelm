@@ -4,6 +4,7 @@ declare module 'opentype.js' {
     unitsPerEm: number;
     ascender: number;
     descender: number;
+    numGlyphs?: number;
     outlinesFormat?: 'truetype' | 'cff';
     glyphs: GlyphCollection;
     toArrayBuffer(): ArrayBuffer;
@@ -18,6 +19,7 @@ declare module 'opentype.js' {
     path: Path;
   }
   interface Path {
+    unitsPerEm?: number;
     moveTo(x: number, y: number): void;
     lineTo(x: number, y: number): void;
     quadTo(x1: number, y1: number, x: number, y: number): void;
@@ -27,6 +29,7 @@ declare module 'opentype.js' {
   }
   interface GlyphCollection {
     get(index: number): Glyph;
+    push?(index: number, loader: () => Glyph): void;
     readonly length: number;
   }
   export const Font: new (...args: any[]) => Font;

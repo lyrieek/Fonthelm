@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Modal } from '@heroui/react';
-import { Eye, Save, Trash2, X } from 'lucide-react';
+import { Eye, RotateCcw, Save, Trash2, X } from 'lucide-react';
 import { useCanvasViewport } from '../hooks/useCanvasViewport';
 import { useGlyphPathHistory } from '../hooks/useGlyphPathHistory';
 import { getPathBBox, parseSvgPath, scalePathFromOrigin, translatePath } from '../lib/svgPath';
@@ -22,6 +22,14 @@ interface GlyphEditorModalProps {
     glyphIndex: number,
     payload: { svg_path: string; advance_width: number; left_side_bearing: number; name: string }
   ) => Promise<void>;
+  onCreate?: (payload: {
+    unicode: number;
+    svg_path: string;
+    advance_width: number;
+    left_side_bearing: number;
+    name: string;
+  }) => Promise<void>;
+  onRestore?: (glyphIndex: number) => Promise<void>;
   onDelete: (glyphIndex: number) => Promise<void>;
 }
 
@@ -32,6 +40,8 @@ export function GlyphEditorModal({
   isOpen,
   onClose,
   onSave,
+  onCreate,
+  onRestore,
   onDelete,
 }: GlyphEditorModalProps) {
   const [name, setName] = useState('');
@@ -48,6 +58,7 @@ export function GlyphEditorModal({
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [activeRefGlyph, setActiveRefGlyph] = useState<ReferenceGlyphItem | null>(null);
   const [hasReferences, setHasReferences] = useState(false);
 
@@ -151,6 +162,9 @@ export function GlyphEditorModal({
     commitPathChange(scalePathFromOrigin(ref.svg_path, scale));
   };
 
+  const isMissing = Boolean(glyph.is_missing);
+  const isDeleted = Boolean(glyph.is_deleted);
+
   const origName = glyph.name || '';
   const origAdv = Number(glyph.advance_width ?? 0);
   const origLsb = Number(glyph.left_side_bearing ?? 0);
@@ -163,6 +177,27 @@ export function GlyphEditorModal({
     svgPath !== origPath;
 
   const handleSave = async () => {
+    if (isMissing) {
+      if (!onCreate || glyph.unicode === null) {
+        onClose();
+        return;
+      }
+      setSaving(true);
+      try {
+        await onCreate({
+          unicode: glyph.unicode,
+          name: name.trim() || glyph.name,
+          advance_width: Number(advanceWidth) || 0,
+          left_side_bearing: Number(lsb) || 0,
+          svg_path: svgPath,
+        });
+        onClose();
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!isDirty) {
       onClose();
       return;
@@ -178,6 +213,17 @@ export function GlyphEditorModal({
       onClose();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!onRestore) return;
+    setRestoring(true);
+    try {
+      await onRestore(glyph.glyph_index);
+      onClose();
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -213,16 +259,26 @@ export function GlyphEditorModal({
                 </div>
                 <div>
                   <Modal.Heading className="text-lg font-semibold text-slate-900">
-                    编辑字形 · {glyph.name}
+                    {isMissing ? '新建字形' : '编辑字形'} · {glyph.name}
                   </Modal.Heading>
                   <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                    <span>GID #{glyph.glyph_index}</span>
+                    <span>{isMissing ? '待创建' : `GID #${glyph.glyph_index}`}</span>
                     {glyph.unicode_hex && (
                       <Chip size="sm" variant="soft" color="accent">
                         {glyph.unicode_hex}
                       </Chip>
                     )}
-                    {glyph.is_modified && (
+                    {isMissing && (
+                      <Chip size="sm" variant="soft" color="default">
+                        未实现
+                      </Chip>
+                    )}
+                    {isDeleted && (
+                      <Chip size="sm" variant="soft" color="danger">
+                        已删除
+                      </Chip>
+                    )}
+                    {glyph.is_modified && !isDeleted && (
                       <Chip size="sm" variant="soft" color="warning">
                         已修改
                       </Chip>
@@ -332,30 +388,53 @@ export function GlyphEditorModal({
             </Modal.Body>
 
             <Modal.Footer className="pt-4 border-t border-slate-100 flex items-center justify-between">
-              <Button
-                variant="danger-soft"
-                onPress={handleDelete}
-                isDisabled={deleting || saving}
-              >
-                <Trash2 className="w-4 h-4 mr-1.5" />
-                {deleting ? '删除中...' : '删除该字形'}
-              </Button>
+              {isMissing ? (
+                <span className="text-xs text-slate-400">
+                  保存后将作为新字形添加到当前字体，可配合右侧「参考其他字形」导入轮廓。
+                </span>
+              ) : isDeleted ? (
+                <Button
+                  variant="secondary"
+                  onPress={handleRestore}
+                  isDisabled={restoring || saving}
+                >
+                  <RotateCcw className="w-4 h-4 mr-1.5" />
+                  {restoring ? '恢复中...' : '恢复该字形'}
+                </Button>
+              ) : (
+                <Button
+                  variant="danger-soft"
+                  onPress={handleDelete}
+                  isDisabled={deleting || saving}
+                >
+                  <Trash2 className="w-4 h-4 mr-1.5" />
+                  {deleting ? '删除中...' : '删除该字形'}
+                </Button>
+              )}
 
               <div className="flex items-center gap-2">
-                <Button variant="ghost" onPress={onClose} isDisabled={saving || deleting}>
+                <Button variant="ghost" onPress={onClose} isDisabled={saving || deleting || restoring}>
                   取消
                 </Button>
                 <Button
                   variant="primary"
                   onPress={handleSave}
-                  isDisabled={saving || deleting}
+                  isDisabled={saving || deleting || restoring}
                 >
-                  {isDirty ? (
+                  {isMissing || isDirty ? (
                     <Save className="w-4 h-4 mr-1.5" />
                   ) : (
                     <Eye className="w-4 h-4 mr-1.5" />
                   )}
-                  {saving ? '保存中...' : isDirty ? '保存修改' : '确认字形'}
+                  {saving
+                    ? isMissing
+                      ? '创建中...'
+                      : '保存中...'
+                    : isMissing
+                      ? '创建并保存'
+                      : isDirty
+                        ? '保存修改'
+                        : '确认字形'}
                 </Button>
               </div>
             </Modal.Footer>

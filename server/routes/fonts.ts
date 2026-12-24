@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  createGlyph,
   deleteFont,
   deleteGlyph,
   exportFont,
@@ -13,7 +14,9 @@ import {
   parseAndStoreFont,
   parseCodepointInput,
   queryGlyphs,
+  restoreGlyph,
   updateGlyph,
+  type GlyphStatusFilter,
 } from '../fontService.js';
 
 const SAMPLE_FONT_CANDIDATES = [
@@ -94,15 +97,38 @@ export default async function fontRoutes(fastify: any) {
     const font = await getFontById(request.params.id);
     if (!font) return reply.code(404).send({ error: 'Font not found' });
 
-    const { search = '', start = '', end = '', includeDeleted = 'false', limit = '120', offset = '0' } = request.query;
+    const {
+      search = '',
+      start = '',
+      end = '',
+      includeDeleted = 'false',
+      status = 'implemented',
+      hideInvisible = 'false',
+      limit = '120',
+      offset = '0',
+    } = request.query;
     const startCp = parseCodepointInput(start);
     const endCp = parseCodepointInput(end);
+    const validStatuses: GlyphStatusFilter[] = [
+      'implemented',
+      'missing',
+      'all',
+      'modified',
+      'deleted',
+      'empty',
+      'unmapped',
+    ];
+    const normalizedStatus: GlyphStatusFilter = validStatuses.includes(status)
+      ? status
+      : 'implemented';
 
     return queryGlyphs(request.params.id, {
       search,
       start: startCp,
       end: endCp,
       includeDeleted: includeDeleted === 'true',
+      status: normalizedStatus,
+      hideInvisible: hideInvisible === 'true',
       limit: Math.min(Number(limit) || 120, 500),
       offset: Math.max(Number(offset) || 0, 0),
     });
@@ -130,6 +156,24 @@ export default async function fontRoutes(fastify: any) {
     });
   });
 
+  fastify.post('/api/fonts/:id/glyphs', async (request: any, reply: any) => {
+    const font = await getFontById(request.params.id);
+    if (!font) return reply.code(404).send({ error: 'Font not found' });
+    const body = request.body || {};
+    const unicode = Number(body.unicode);
+    if (!Number.isInteger(unicode) || unicode < 0 || unicode > 0x10ffff) {
+      return reply.code(400).send({ error: 'Invalid unicode codepoint' });
+    }
+    const created = await createGlyph(request.params.id, {
+      unicode,
+      svg_path: body.svg_path,
+      advance_width: body.advance_width,
+      left_side_bearing: body.left_side_bearing,
+      name: body.name,
+    });
+    return reply.code(201).send(created);
+  });
+
   fastify.patch('/api/fonts/:id/glyphs/:glyphIndex', async (request: any, reply: any) => {
     const glyphIndex = Number(request.params.glyphIndex);
     if (!Number.isInteger(glyphIndex)) {
@@ -138,6 +182,16 @@ export default async function fontRoutes(fastify: any) {
     const updated = await updateGlyph(request.params.id, glyphIndex, request.body || {});
     if (!updated) return reply.code(404).send({ error: 'Glyph not found' });
     return updated;
+  });
+
+  fastify.post('/api/fonts/:id/glyphs/:glyphIndex/restore', async (request: any, reply: any) => {
+    const glyphIndex = Number(request.params.glyphIndex);
+    if (!Number.isInteger(glyphIndex)) {
+      return reply.code(400).send({ error: 'Invalid glyph index' });
+    }
+    const restored = await restoreGlyph(request.params.id, glyphIndex);
+    if (!restored) return reply.code(404).send({ error: 'Glyph not found' });
+    return restored;
   });
 
   fastify.delete('/api/fonts/:id/glyphs/:glyphIndex', async (request: any, reply: any) => {

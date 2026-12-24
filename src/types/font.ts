@@ -13,6 +13,15 @@ export interface FontInfo {
   created_at: string;
 }
 
+export type GlyphStatusFilter =
+  | 'implemented'
+  | 'missing'
+  | 'all'
+  | 'modified'
+  | 'deleted'
+  | 'empty'
+  | 'unmapped';
+
 export interface GlyphItem {
   font_id: string;
   glyph_index: number;
@@ -25,6 +34,7 @@ export interface GlyphItem {
   svg_path: string;
   is_modified: boolean;
   is_deleted: boolean;
+  is_missing?: boolean;
 }
 
 export interface UnicodeBlockStat {
